@@ -1,0 +1,9 @@
+menu "Muse HK Voice & Bilingual Workshop"
+    config MUSE_HK_VOICE
+        bool "Enable HK Cantonese STT/TTS router and USB provisioning console"
+        depends on MUSE_ENABLED
+        default n
+        help
+            Adds NVS-configurable Cantonese Gemini STT and Fish Audio / Azure /
+            OpenAI-compatible Relay TTS providers plus wired-USB provisioning commands.
+endmenu

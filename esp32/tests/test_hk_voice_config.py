@@ -1,0 +1,229 @@
+# Copyright (c) 2026 Hey-Muse Workshop contributors.
+#
+# Licensed under the Apache License, Version 2.0 (the "License");
+# you may not use this file except in compliance with the License.
+# You may obtain a copy of the License at
+#
+#     http://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing, software
+# distributed under the License is distributed on an "AS IS" BASIS,
+# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+# See the License for the specific language governing permissions and
+# limitations under the License.
+
+"""Host C tests and static contract checks for muse_hk_voice config & console."""
+from __future__ import annotations
+
+import json
+import os
+from pathlib import Path
+import re
+import shlex
+import shutil
+import subprocess
+import sys
+import tempfile
+import unittest
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from host_cjson import cjson_dir, complete, HOST_CJSON  # noqa: E402
+from host_sanitizers import sanitizer_flags  # noqa: E402
+
+ROOT = Path(__file__).resolve().parents[1]
+COMP = ROOT / "components" / "muse_hk_voice"
+FAKES = ROOT / "tests" / "hk_fakes"
+LINK_FAKES = ROOT / "tests" / "link_fakes"
+
+SECRET_STT = "SUPER_SECRET_STT_VAL_9911"
+SECRET_TTS = "SUPER_SECRET_TTS_VAL_8822"
+
+
+def find_cc() -> list[str] | None:
+    env_cc = os.environ.get("CC")
+    if env_cc:
+        parts = shlex.split(env_cc)
+        if parts and shutil.which(parts[0]):
+            return parts
+        return None
+    for candidate in ("cc", "gcc", "clang"):
+        if shutil.which(candidate):
+            return [candidate]
+    return None
+
+
+class HkVoiceStaticContractTest(unittest.TestCase):
+    def test_component_files_and_idf_v6_requires(self) -> None:
+        cmake = (COMP / "CMakeLists.txt").read_text(encoding="utf-8")
+        self.assertIn('"hk_voice_config.c"', cmake)
+        self.assertIn('"hk_console.c"', cmake)
+        self.assertIn("REQUIRES nvs_flash cjson freertos", cmake)
+        self.assertNotRegex(cmake, r"\bjson\b")
+        kconfig = (COMP / "Kconfig").read_text(encoding="utf-8")
+        self.assertIn("config MUSE_HK_VOICE", kconfig)
+        self.assertIn("depends on MUSE_ENABLED", kconfig)
+
+    def test_no_efuse_or_nvs_encryption_or_secret_logging(self) -> None:
+        forbidden = (
+            "nvs_flash_secure_init",
+            "esp_efuse",
+            "nvs_sec_cfg",
+            "CONFIG_NVS_ENCRYPTION",
+            "CONFIG_SECURE_FLASH_ENC_ENABLED",
+            "CONFIG_SECURE_BOOT",
+        )
+        for path in sorted(COMP.rglob("*")):
+            if path.suffix not in (".c", ".h", ".txt") and path.name != "Kconfig":
+                continue
+            text = path.read_text(encoding="utf-8")
+            for term in forbidden:
+                self.assertNotIn(term, text, f"{path.name} contains forbidden {term}")
+            if path.suffix == ".c":
+                for match in re.finditer(r"ESP_LOG[EWI]\([^;]+\);", text):
+                    stmt = match.group(0)
+                    self.assertNotIn("stt_key", stmt, f"potential key log in {path.name}: {stmt}")
+                    self.assertNotIn("tts_key", stmt, f"potential key log in {path.name}: {stmt}")
+
+    def test_public_headers_expose_required_symbols(self) -> None:
+        cfg_h = (COMP / "include" / "hk_voice_config.h").read_text(encoding="utf-8")
+        for sym in (
+            "hk_voice_config_defaults",
+            "hk_voice_url_allowed",
+            "hk_voice_token_safe",
+            "hk_voice_config_init",
+            "hk_voice_config_get",
+            "hk_voice_config_set_lang_cb",
+            "hk_voice_config_set_ui_zh_hk",
+            "hk_voice_config_set_stt_mode",
+            "hk_voice_config_set_stt_key",
+            "hk_voice_config_set_stt_model",
+            "hk_voice_config_set_tts_mode",
+            "hk_voice_config_set_tts_key",
+            "hk_voice_config_set_tts_model",
+            "hk_voice_config_set_tts_voice",
+            "hk_voice_config_set_tts_region",
+            "hk_voice_config_set_tts_url",
+            "hk_voice_config_set_hint",
+        ):
+            self.assertIn(sym, cfg_h)
+
+        console_h = (COMP / "include" / "hk_console.h").read_text(encoding="utf-8")
+        for sym in (
+            "hk_console_format_status",
+            "hk_console_set_test_speak_cb",
+            "hk_console_set_write_cb",
+            "hk_console_command",
+        ):
+            self.assertIn(sym, console_h)
+
+        presets_h = (COMP / "include" / "hk_voice_presets.h").read_text(encoding="utf-8")
+        self.assertIn('HK_FISH_DEFAULT_MODEL       "s3-pro"', presets_h)
+        self.assertIn('HK_FISH_DEFAULT_VOICE_ID    ""', presets_h)
+        self.assertIn('HK_STT_DEFAULT_MODEL        "gemini-2.5-flash-lite"', presets_h)
+
+
+class HkVoiceConfigHostTest(unittest.TestCase):
+    def test_compiled_c_config_and_console_harness(self) -> None:
+        cc = find_cc()
+        if cc is None:
+            msg = "C compiler not available for host harness (required in CI)"
+            if os.environ.get("CI"):
+                self.fail(msg)
+            self.skipTest(msg)
+
+        with tempfile.TemporaryDirectory() as tmpdir:
+            tmp = Path(tmpdir)
+            binary = tmp / "hk_voice_config_harness"
+            flags = [
+                *cc,
+                "-std=c11",
+                "-g",
+                "-O1",
+                "-Wall",
+                "-Wextra",
+                "-Werror",
+                "-DHK_HOST_TEST",
+                *sanitizer_flags(),
+                "-I",
+                str(FAKES),
+                "-I",
+                str(COMP / "include"),
+            ]
+
+            cjson_candidate = cjson_dir()
+            if complete(cjson_candidate):
+                cjson_obj = tmp / "cjson.o"
+                res = subprocess.run(
+                    [
+                        *flags,
+                        "-I",
+                        str(cjson_candidate),
+                        "-Wno-deprecated-declarations",
+                        "-c",
+                        str(HOST_CJSON),
+                        "-o",
+                        str(cjson_obj),
+                    ],
+                    capture_output=True,
+                    text=True,
+                )
+                self.assertEqual(res.returncode, 0, res.stdout + res.stderr)
+                cjson_args = ["-I", str(cjson_candidate), str(cjson_obj)]
+            else:
+                if os.environ.get("CI"):
+                    self.fail(f"Real cJSON source not found at {cjson_candidate}")
+                cjson_args = ["-I", str(LINK_FAKES), str(LINK_FAKES / "cJSON.c")]
+
+            compile_cmd = [
+                *flags,
+                *cjson_args,
+                str(ROOT / "tests" / "hk_voice_config_harness.c"),
+                str(FAKES / "hk_fake_nvs.c"),
+                str(COMP / "hk_voice_config.c"),
+                str(COMP / "hk_console.c"),
+                "-o",
+                str(binary),
+            ]
+            build = subprocess.run(compile_cmd, capture_output=True, text=True)
+            self.assertEqual(build.returncode, 0, build.stdout + build.stderr)
+
+            run = subprocess.run(
+                [str(binary)],
+                capture_output=True,
+                text=True,
+                encoding="utf-8",
+                env={
+                    **os.environ,
+                    "ASAN_OPTIONS": "detect_leaks=0:halt_on_error=1",
+                    "UBSAN_OPTIONS": "halt_on_error=1",
+                },
+                timeout=15,
+            )
+            self.assertEqual(run.returncode, 0, run.stdout + run.stderr)
+
+            line = run.stdout.strip()
+            self.assertTrue(line.startswith("@voice "), f"unexpected output: {line!r}")
+            self.assertNotIn(SECRET_STT, line)
+            self.assertNotIn(SECRET_TTS, line)
+
+            data = json.loads(line[len("@voice ") :])
+            self.assertEqual(
+                data,
+                {
+                    "ui_lang": "zh_hk",
+                    "stt": "gemini",
+                    "stt_key_set": True,
+                    "stt_model": "gemini-2.5-flash-lite",
+                    "tts": "fish",
+                    "tts_key_set": True,
+                    "tts_model": "s3-pro",
+                    "tts_voice": 'voice"with\\esc',
+                    "tts_region": "eastasia",
+                    "tts_url": "https://relay.example.com/tts",
+                    "hint": True,
+                },
+            )
+
+
+if __name__ == "__main__":
+    unittest.main()
