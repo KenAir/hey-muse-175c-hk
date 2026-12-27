@@ -422,6 +422,7 @@ int main() {
     muse_stt_set_provider(nullptr);
     turn_begin(1);
     assert(s_note_opens == 3 && !s_turn.ext_stt);
+    turn_finish();
 
     /* 8. local_speak ownership transfer, concurrent rejection, and offline completion. */
     s_tts.store(&fake_tts);
