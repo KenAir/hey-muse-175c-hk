@@ -375,7 +375,7 @@ class HkTransitHostCUnitTest(unittest.TestCase):
             harness = td_path / "harness.c"
             harness.write_text(HARNESS_C, encoding="utf-8")
             exe = td_path / "test_hk_transit"
-            san = sanitizer_flags(cc)
+            san = sanitizer_flags("-fno-sanitize-recover=all")
             cmd = [
                 *cc,
                 "-std=c11",

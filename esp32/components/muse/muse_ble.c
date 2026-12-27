@@ -197,14 +197,14 @@ static bool s_token_parts;
 static char *s_token_buf;   /* MUSE_TOKEN_MAX + 1 while a token is coming in parts */
 #define MUSE_BLE_MAX_EXTRA_WIRED_HOOKS 4
 static bool (*s_wired_cmd_hook)(const char *cmd, const char *val, const char **res_out);
-static muse_ble_wired_cmd_fn s_extra_wired_hooks[MUSE_BLE_MAX_EXTRA_WIRED_HOOKS];
+static bool (*s_extra_wired_hooks[MUSE_BLE_MAX_EXTRA_WIRED_HOOKS])(const char *cmd, const char *val, const char **res_out);
 
 void muse_ble_set_wired_cmd_hook(bool (*fn)(const char *cmd, const char *val, const char **res_out))
 {
     s_wired_cmd_hook = fn;
 }
 
-bool muse_ble_add_wired_cmd_hook(muse_ble_wired_cmd_fn fn)
+bool muse_ble_add_wired_cmd_hook(bool (*fn)(const char *cmd, const char *val, const char **res_out))
 {
     if (!fn) {
         return false;
