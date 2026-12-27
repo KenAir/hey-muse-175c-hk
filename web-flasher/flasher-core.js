@@ -90,7 +90,8 @@ const JSON_FIELD = new RegExp(
   `(["'](?:${SECRET_KEY_PATTERN})["']\\s*:\\s*)(?:"((?:[^"\\\\\\r\\n]|\\\\.)*)("?)|'((?:[^'\\\\\\r\\n]|\\\\.)*)('?))`,
   "gi",
 );
-const CONSOLE_SET = /((?:^|[>\s])(?:sdk_token|hatch\.token\+?|token|voice\.(?:stt|tts)_key)=)(\S+)/gi;
+const CONSOLE_SET =
+  /((?:^|[>\s])(?:sdk_token|hatch\.token\+?|token)=)(\S+)|((?:^|[>\s])voice\.(?:stt|tts)_key=)([^\r\n]+)/gi;
 // A Wi-Fi password may hold spaces: the rest of the line after wifi.pass= or wifi=ssid,.
 const CONSOLE_PASS = /((?:^|[>\s])(?:wifi\.pass=|wifi=[^,\r\n]*,))([^\r\n]+)/gi;
 
@@ -113,7 +114,7 @@ export function redactText(text) {
       return secret ? head + quote + mask(secret) + end : all;
     })
     .replace(CONSOLE_PASS, (_, head, secret) => head + mask(secret))
-    .replace(CONSOLE_SET, (_, head, secret) => head + mask(secret))
+    .replace(CONSOLE_SET, (_, h1, s1, h2, s2) => (h1 ?? h2) + mask(s1 ?? s2))
     .replace(BEARER, (_, head, secret) => head + mask(secret))
     .replace(SDK_TOKEN, (secret) => mask(secret));
 }

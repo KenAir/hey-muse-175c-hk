@@ -60,7 +60,12 @@ _JSON_FIELD = re.compile(
     r"""(["'](?:%s)["']\s*:\s*)(?:"((?:[^"\\\r\n]|\\.)*)("?)|'((?:[^'\\\r\n]|\\.)*)('?))"""
     % SECRET_KEY_PATTERN, re.I)
 # Console commands that carry one: >sdk_token=..., hatch.token=..., hatch.token+=...
-_CONSOLE_SET = re.compile(r"((?:^|[>\s])(?:sdk_token|hatch\.token\+?|token)=)(\S+)", re.I)
+# and >voice.stt_key=... / >voice.tts_key=... (masked to end of line).
+_CONSOLE_SET = re.compile(
+    r"((?:^|[>\s])(?:sdk_token|hatch\.token\+?|token)=)(\S+)"
+    r"|((?:^|[>\s])voice\.(?:stt|tts)_key=)([^\r\n]+)",
+    re.I,
+)
 # ...and a Wi-Fi password, which may hold spaces: the rest of the line after
 # wifi.pass= or wifi=ssid, is masked.
 _CONSOLE_PASS = re.compile(r"((?:^|[>\s])(?:wifi\.pass=|wifi=[^,\r\n]*,))([^\r\n]+)", re.I)
@@ -91,7 +96,10 @@ def redact_text(text: str) -> str:
         return text
     text = _JSON_FIELD.sub(_json_field, text)
     text = _CONSOLE_PASS.sub(lambda m: m.group(1) + _mask(m.group(2)), text)
-    text = _CONSOLE_SET.sub(lambda m: m.group(1) + _mask(m.group(2)), text)
+    text = _CONSOLE_SET.sub(
+        lambda m: (m.group(1) or m.group(3)) + _mask(m.group(2) if m.group(1) is not None else m.group(4)),
+        text,
+    )
     text = _BEARER.sub(lambda m: m.group(1) + _mask(m.group(2)), text)
     return _SDK_TOKEN.sub(lambda m: _mask(m.group(0)), text)
 

@@ -237,6 +237,8 @@ LEAK_INPUTS = [
     ">wifi=home,two wordsLEAK",
     "wifi.pass=two wordsLEAK",
     "I (1) muse_ble: hatch.token+=abcdefghLEAK",
+    ">voice.tts_key=fish_secret_xyzLEAK",
+    ">voice.tts_key=part1 part2LEAK",
 ]
 REDACT_INPUTS += LEAK_INPUTS
 

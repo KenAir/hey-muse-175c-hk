@@ -315,6 +315,7 @@ if (token()) select.focus();
 // While the token goes out, Device settings can't take a port.
 let tokenSending = false;
 let voiceRunning = false;
+let activeVoiceSession = null;
 // Sends the token over `port`, the one picked for this send and no other,
 // saying how it goes in statusEl. `says` gives what to say while sending,
 // once the gadget stored it and on a failure (the install step names the
@@ -1141,7 +1142,12 @@ const applyVoiceStatusToForm = (status) => {
   lastVoiceStatus = status;
   if ($("voice-ui-lang")) $("voice-ui-lang").value = status.ui_lang;
   if ($("voice-stt")) $("voice-stt").value = status.stt;
-  if ($("voice-stt-model")) $("voice-stt-model").value = status.stt_model;
+  const modelEl = $("voice-stt-model");
+  if (modelEl && status.stt_model) {
+    const hasOption = Array.from(modelEl.options ?? []).some((opt) => opt.value === status.stt_model);
+    if (!hasOption) modelEl.add?.(new Option(status.stt_model, status.stt_model));
+    modelEl.value = status.stt_model;
+  }
   if ($("voice-hint")) $("voice-hint").checked = Boolean(status.hint);
   if ($("voice-tts")) $("voice-tts").value = status.tts;
   if (status.tts === "fish") {
@@ -1168,56 +1174,70 @@ const applyVoiceStatusToForm = (status) => {
 };
 const readVoiceForm = () => {
   const tts = $("voice-tts")?.value ?? "fish";
-  let ttsModel = "";
-  let ttsVoice = "";
-  let ttsRegion = $("voice-tts-region")?.value ?? AZURE_DEFAULT_REGION;
-  let ttsUrl = "";
-  if (tts === "fish") {
-    ttsModel = $("voice-tts-fish-model")?.value?.trim() || FISH_DEFAULT_MODEL;
-    ttsVoice = $("voice-tts-fish-voice")?.value ?? "";
-  } else if (tts === "azure") {
-    const preset = $("voice-tts-azure-preset")?.value ?? AZURE_VOICES[0].id;
-    ttsVoice = preset === "__custom__" ? ($("voice-tts-azure-custom")?.value ?? "") : preset;
-  } else if (tts === "relay") {
-    ttsModel = $("voice-tts-relay-model")?.value?.trim() || RELAY_DEFAULT_MODEL;
-    ttsVoice = $("voice-tts-relay-voice")?.value ?? "";
-    ttsUrl = $("voice-tts-url")?.value ?? "";
-  }
-  return {
+  const form = {
     uiLang: $("voice-ui-lang")?.value ?? "zh_hk",
     stt: $("voice-stt")?.value ?? "gemini",
     sttKey: $("voice-stt-key")?.value ?? "",
     clearSttKey: Boolean($("voice-stt-key-clear")?.checked),
     sttModel: $("voice-stt-model")?.value ?? "gemini-2.5-flash-lite",
     tts,
-    ttsKey: $("voice-tts-key")?.value ?? "",
-    clearTtsKey: Boolean($("voice-tts-key-clear")?.checked),
-    ttsModel,
-    ttsVoice,
-    ttsRegion,
-    ttsUrl,
     hint: Boolean($("voice-hint")?.checked),
   };
+  if (tts === "off") return form;
+  form.ttsKey = $("voice-tts-key")?.value ?? "";
+  form.clearTtsKey = Boolean($("voice-tts-key-clear")?.checked);
+  if (tts === "fish") {
+    form.ttsModel = $("voice-tts-fish-model")?.value?.trim() || FISH_DEFAULT_MODEL;
+    form.ttsVoice = $("voice-tts-fish-voice")?.value ?? "";
+  } else if (tts === "azure") {
+    const preset = $("voice-tts-azure-preset")?.value ?? AZURE_VOICES[0].id;
+    form.ttsRegion = $("voice-tts-region")?.value ?? AZURE_DEFAULT_REGION;
+    form.ttsVoice = preset === "__custom__" ? ($("voice-tts-azure-custom")?.value ?? "") : preset;
+  } else if (tts === "relay") {
+    form.ttsModel = $("voice-tts-relay-model")?.value?.trim() || RELAY_DEFAULT_MODEL;
+    form.ttsVoice = $("voice-tts-relay-voice")?.value ?? "";
+    form.ttsUrl = $("voice-tts-url")?.value ?? "";
+  }
+  return form;
 };
 const runVoiceTask = async (fn, startMsg) => {
-  if (voiceRunning || settings || settingsClosing || tokenSending || versionReading || portHolds.size > 0 || installRun) return;
+  const portBlocked = () =>
+    Boolean(settings || settingsClosing || tokenSending || versionReading || portHolds.size > 0 || installRun);
+  if (voiceRunning || portBlocked()) return;
   const statusEl = $("voice-status");
-  const port = await askForPort(statusEl);
-  if (!port) return;
   voiceRunning = true;
   renderSettings();
-  showStatus(statusEl, message(startMsg));
-  const session = new VoiceConfigSession(port, { onLog: (line) => log.add("voice", line) });
+  let port = null;
+  let session = null;
+  let closeError = null;
   try {
+    port = await askForPort(statusEl);
+    if (!port || portBlocked()) return;
+    showStatus(statusEl, message(startMsg));
+    session = new VoiceConfigSession(port, { onLog: (line) => log.add("voice", line) });
+    activeVoiceSession = session;
     await session.connect();
     await fn(session, statusEl);
   } catch (e) {
     log.add("voice", `error: ${e?.message ?? e}`);
     showStatus(statusEl, e instanceof LocalizedError ? e : message("settings.talkFailed"), "error");
   } finally {
-    await session.close().catch(() => {});
+    if (session) {
+      try {
+        await session.close();
+      } catch (e) {
+        closeError = e;
+        log.add("voice", `close failed: ${e?.message ?? e}`);
+        const done = session.writing.then(() => session.reading ?? undefined).catch(() => {});
+        if (port) quarantine(port, done);
+      }
+      if (activeVoiceSession === session) activeVoiceSession = null;
+    }
     voiceRunning = false;
     renderSettings();
+    if (closeError) {
+      showStatus(statusEl, closeError instanceof LocalizedError ? closeError : message("port.stuck"), "error");
+    }
   }
 };
 for (const id of ["voice-stt", "voice-tts", "voice-tts-azure-preset", "voice-stt-key-clear", "voice-tts-key-clear"]) {
@@ -1250,8 +1270,12 @@ $("voice-form")?.addEventListener("submit", async (e) => {
   }
   await runVoiceTask(async (session, el) => {
     const updated = await session.applyForm(form);
-    if ($("voice-stt-key")) $("voice-stt-key").value = "";
-    if ($("voice-tts-key")) $("voice-tts-key").value = "";
+    for (const id of ["voice-stt-key", "voice-tts-key"]) {
+      const input = $(id);
+      if (!input) continue;
+      input.value = "";
+      input.type = "password";
+    }
     if ($("voice-stt-key-clear")) $("voice-stt-key-clear").checked = false;
     if ($("voice-tts-key-clear")) $("voice-tts-key-clear").checked = false;
     applyVoiceStatusToForm(updated);
@@ -1288,7 +1312,10 @@ renderVoiceFields();
 // The selected board sets the port filter and pacing; changing it closes
 // the gadget's port.
 select.addEventListener("change", closeSettings);
-window.addEventListener("pagehide", () => settings?.close().catch(() => {}));
+window.addEventListener("pagehide", () => {
+  settings?.close().catch(() => {});
+  activeVoiceSession?.close().catch(() => {});
+});
 redraws.push(renderSettings);
 renderControls = renderSettings;
 renderSettings();

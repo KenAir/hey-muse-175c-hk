@@ -21,6 +21,7 @@ import test from "node:test";
 import { fileURLToPath } from "node:url";
 
 const dir = fileURLToPath(new URL("../", import.meta.url));
+const { readGadgetVersion } = await import("../version-read.js");
 const {
   AZURE_DEFAULT_REGION,
   AZURE_VOICES,
@@ -32,6 +33,7 @@ const {
   maskLogLine,
   parseCommandReply,
   parseVoiceStatus,
+  validateKeySafe,
   validateRelayUrl,
 } = await import("../voice-config.js");
 
@@ -160,7 +162,8 @@ test("parseVoiceStatus parses minimal and full @voice lines and ignores other li
   assert.throws(() => parseVoiceStatus('@voice {"ui_lang":"zh_hk","stt":"gemini","stt_key_set":true,"tts":"polly","tts_key_set":false}'));
 });
 
-test("buildVoiceCommands emits exact ordered lines and preserves saved keys when empty", () => {
+test("buildVoiceCommands emits mode-scoped ordered lines and preserves saved fields", () => {
+  // fish: omits tts_region & tts_url, ignores invalid hidden values.
   assert.deepEqual(
     buildVoiceCommands({
       uiLang: "zh_hk",
@@ -171,8 +174,8 @@ test("buildVoiceCommands emits exact ordered lines and preserves saved keys when
       ttsKey: "",
       ttsModel: FISH_DEFAULT_MODEL,
       ttsVoice: "ref-123",
-      ttsRegion: AZURE_DEFAULT_REGION,
-      ttsUrl: "",
+      ttsRegion: "INVALID_REGION",
+      ttsUrl: "http://example.com/blocked",
       hint: true,
     }),
     [
@@ -182,12 +185,37 @@ test("buildVoiceCommands emits exact ordered lines and preserves saved keys when
       ">voice.tts=fish",
       ">voice.tts_model=s3-pro",
       ">voice.tts_voice=ref-123",
-      ">voice.tts_region=eastasia",
-      ">voice.tts_url=",
       ">voice.hint=1",
     ],
   );
 
+  // azure: emits tts_voice & tts_region, omits tts_model & tts_url.
+  assert.deepEqual(
+    buildVoiceCommands({
+      uiLang: "zh_hk",
+      stt: "gemini",
+      sttModel: "gemini-2.5-flash-lite",
+      tts: "azure",
+      ttsKey: "azure_secret_99",
+      ttsModel: "ignored-model",
+      ttsVoice: "zh-HK-HiuMaanNeural",
+      ttsRegion: AZURE_DEFAULT_REGION,
+      ttsUrl: "http://example.com/ignored",
+      hint: true,
+    }),
+    [
+      ">ui_lang=zh_hk",
+      ">voice.stt=gemini",
+      ">voice.stt_model=gemini-2.5-flash-lite",
+      ">voice.tts=azure",
+      ">voice.tts_key=azure_secret_99",
+      ">voice.tts_voice=zh-HK-HiuMaanNeural",
+      ">voice.tts_region=eastasia",
+      ">voice.hint=1",
+    ],
+  );
+
+  // relay: emits tts_model, tts_voice & tts_url, omits tts_region.
   assert.deepEqual(
     buildVoiceCommands({
       uiLang: "en",
@@ -198,7 +226,7 @@ test("buildVoiceCommands emits exact ordered lines and preserves saved keys when
       ttsKey: "relay_secret_5678",
       ttsModel: RELAY_DEFAULT_MODEL,
       ttsVoice: "alloy",
-      ttsRegion: "eastasia",
+      ttsRegion: "INVALID_HIDDEN",
       ttsUrl: "https://my-worker.workers.dev/tts",
       hint: false,
     }),
@@ -211,13 +239,12 @@ test("buildVoiceCommands emits exact ordered lines and preserves saved keys when
       ">voice.tts_key=relay_secret_5678",
       ">voice.tts_model=tts-1",
       ">voice.tts_voice=alloy",
-      ">voice.tts_region=eastasia",
       ">voice.tts_url=https://my-worker.workers.dev/tts",
       ">voice.hint=0",
     ],
   );
 
-  // Explicit clear flags emit empty key writes.
+  // off: emits ONLY >voice.tts=off (preserves saved TTS key/model/voice/region/url on device).
   assert.deepEqual(
     buildVoiceCommands({
       uiLang: "zh_hk",
@@ -226,11 +253,12 @@ test("buildVoiceCommands emits exact ordered lines and preserves saved keys when
       clearSttKey: true,
       sttModel: STT_MODELS[0],
       tts: "off",
+      ttsKey: "ignored-when-off",
       clearTtsKey: true,
-      ttsModel: "",
-      ttsVoice: "",
-      ttsRegion: "",
-      ttsUrl: "",
+      ttsModel: "ignored",
+      ttsVoice: "ignored",
+      ttsRegion: "INVALID_REGION",
+      ttsUrl: "http://example.com/ignored",
       hint: true,
     }),
     [
@@ -239,15 +267,14 @@ test("buildVoiceCommands emits exact ordered lines and preserves saved keys when
       ">voice.stt_key=",
       ">voice.stt_model=gemini-2.5-flash-lite",
       ">voice.tts=off",
-      ">voice.tts_key=",
-      ">voice.tts_model=",
-      ">voice.tts_voice=",
-      ">voice.tts_region=",
-      ">voice.tts_url=",
       ">voice.hint=1",
     ],
   );
 
+  assert.equal(validateKeySafe("part1 part2"), false);
+  assert.equal(validateKeySafe("AIzaSyValid_Key-123"), true);
+  assert.throws(() => buildVoiceCommands({ uiLang: "zh_hk", stt: "gemini", sttKey: "part1 part2", tts: "off" }));
+  assert.throws(() => buildVoiceCommands({ uiLang: "zh_hk", stt: "gemini", tts: "fish", ttsKey: "part1 part2" }));
   assert.throws(() => buildVoiceCommands({ uiLang: "zh_hk", stt: "gemini", tts: "relay", ttsUrl: "http://example.com/tts" }));
   assert.throws(() => buildVoiceCommands({ uiLang: "zh_hk", stt: "gemini", tts: "azure", ttsRegion: "EastAsia" }));
   assert.throws(() => buildVoiceCommands({ uiLang: "zh_hk", stt: "gemini", sttKey: "bad\nkey", tts: "off" }));
@@ -309,7 +336,56 @@ test("maskLogLine redacts voice keys in console lines and JSON", () => {
     assert.ok(!masked.includes(token), masked);
   }
   assert.match(maskLogLine(`>voice.tts_key=${fish}`), /^>voice\.tts_key=<redacted: \d+ chars, sha256 [0-9a-f]{8}>$/);
+  const spaced = maskLogLine(">voice.tts_key=part1 part2");
+  assert.ok(!spaced.includes("part1"), spaced);
+  assert.ok(!spaced.includes("part2"), spaced);
+  assert.match(spaced, /^>voice\.tts_key=<redacted: 11 chars, sha256 [0-9a-f]{8}>$/);
+  const spacedStt = maskLogLine(">voice.stt_key=alpha beta gamma");
+  assert.ok(!spacedStt.includes("alpha") && !spacedStt.includes("beta") && !spacedStt.includes("gamma"), spacedStt);
   assert.equal(maskLogLine("I (1) muse_ble: cmd voice.tts=fish -> ok"), "I (1) muse_ble: cmd voice.tts=fish -> ok");
+});
+
+test("readGadgetVersion keeps verified version even if afterFound throws or port.writable vanishes", async () => {
+  const port = new FakeVoicePort({
+    onCommand: (line, p) => {
+      if (line === ">version") {
+        p.emit("@version 1.2.3\r\n");
+        return true;
+      }
+      return false;
+    },
+  });
+  const found = await readGadgetVersion(port, {
+    firstAskMs: 0,
+    timeoutMs: 1000,
+    afterFound: async () => {
+      throw new Error("simulated post-flash hook failure");
+    },
+  });
+  assert.deepEqual(found, { version: "1.2.3", source: "answer" });
+  assert.equal(port.closed, true);
+
+  let sendResult = "unset";
+  const gone = new FakeVoicePort({
+    onCommand: (line, p) => {
+      if (line === ">version") {
+        p.emit("@version 2.0.0\r\n");
+        Object.defineProperty(p, "writable", { get: () => null });
+        return true;
+      }
+      return false;
+    },
+  });
+  const foundGone = await readGadgetVersion(gone, {
+    firstAskMs: 0,
+    timeoutMs: 1000,
+    afterFound: async ({ sendCommand }) => {
+      sendResult = await sendCommand("ui_lang=zh_hk", (l) => l.includes("ok"), 100);
+    },
+  });
+  assert.deepEqual(foundGone, { version: "2.0.0", source: "answer" });
+  assert.equal(sendResult, null);
+  assert.equal(gone.closed, true);
 });
 
 test("parseCommandReply matches firmware secret and non-secret reply formats", () => {

@@ -144,8 +144,10 @@ export async function readGadgetVersion(
         let stop;
         let listener;
         let write;
-        const writer = port.writable.getWriter();
+        let writer;
         try {
+          if (!port.writable) return null;
+          writer = port.writable.getWriter();
           const hit = new Promise((resolve) => {
             listener = (line) => {
               const matched = match(line);
@@ -165,10 +167,14 @@ export async function readGadgetVersion(
           signal?.removeEventListener("abort", stop);
           if (listener) lineListeners.delete(listener);
           await write?.catch(() => {});
-          writer.releaseLock();
+          writer?.releaseLock();
         }
       };
-      await afterFound({ version: found.version, source: found.source, sendCommand });
+      try {
+        await afterFound({ version: found.version, source: found.source, sendCommand });
+      } catch {
+        // Optional post-version hook must never fail a verified version read.
+      }
     }
   } catch (e) {
     if (e instanceof LocalizedError) throw e;   // a stalled port: the caller says so

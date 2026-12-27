@@ -54,6 +54,16 @@ export function validateTokenSafe(value, maxLen) {
   return true;
 }
 
+// API keys never contain spaces or control characters.
+export function validateKeySafe(value, maxLen = HK_KEY_MAX) {
+  if (typeof value !== "string" || value.length > maxLen) return false;
+  for (let i = 0; i < value.length; i++) {
+    const code = value.charCodeAt(i);
+    if (code <= 0x20 || code >= 0x7f) return false;
+  }
+  return true;
+}
+
 export function validateRegion(region) {
   if (typeof region !== "string" || region.length > HK_REGION_MAX) return false;
   return /^[a-z0-9-]*$/.test(region);
@@ -167,35 +177,59 @@ export function buildVoiceCommands(form = {}) {
   const sttKey = form.clearSttKey ? "" : (form.sttKey ?? "").trim();
   const sttModel = (form.sttModel === undefined ? STT_MODELS[0] : String(form.sttModel)).trim();
   const tts = form.tts ?? "fish";
-  const ttsKey = form.clearTtsKey ? "" : (form.ttsKey ?? "").trim();
-  const ttsModel = (form.ttsModel ?? "").trim();
-  const ttsVoice = (form.ttsVoice ?? "").trim();
-  const ttsRegion = (form.ttsRegion === undefined ? AZURE_DEFAULT_REGION : String(form.ttsRegion)).trim();
-  const ttsUrl = (form.ttsUrl ?? "").trim();
   const hint = form.hint === undefined ? true : Boolean(form.hint);
 
   if (!UI_LANGS.includes(uiLang)) throw new LocalizedError("voice.error.badValue");
   if (!STT_MODES.includes(stt)) throw new LocalizedError("voice.error.badValue");
   if (!TTS_MODES.includes(tts)) throw new LocalizedError("voice.error.badValue");
-  if (!validateTokenSafe(sttKey, HK_KEY_MAX)) throw new LocalizedError("voice.error.key");
+  if (!validateKeySafe(sttKey, HK_KEY_MAX)) throw new LocalizedError("voice.error.key");
   if (!sttModel || !validateTokenSafe(sttModel, HK_MODEL_MAX)) throw new LocalizedError("voice.error.model");
-  if (!validateTokenSafe(ttsKey, HK_KEY_MAX)) throw new LocalizedError("voice.error.key");
-  if (!validateTokenSafe(ttsModel, HK_MODEL_MAX)) throw new LocalizedError("voice.error.model");
-  if (!validateTokenSafe(ttsVoice, HK_VOICE_MAX)) throw new LocalizedError("voice.error.voice");
-  if (!validateRegion(ttsRegion)) throw new LocalizedError("voice.error.region");
-  if (!validateRelayUrl(ttsUrl)) throw new LocalizedError("voice.error.url");
 
   const lines = [`>ui_lang=${uiLang}`, `>voice.stt=${stt}`];
   if (form.clearSttKey) lines.push(">voice.stt_key=");
   else if (sttKey) lines.push(`>voice.stt_key=${sttKey}`);
   lines.push(`>voice.stt_model=${sttModel}`);
   lines.push(`>voice.tts=${tts}`);
-  if (form.clearTtsKey) lines.push(">voice.tts_key=");
-  else if (ttsKey) lines.push(`>voice.tts_key=${ttsKey}`);
-  lines.push(`>voice.tts_model=${ttsModel}`);
-  lines.push(`>voice.tts_voice=${ttsVoice}`);
-  lines.push(`>voice.tts_region=${ttsRegion}`);
-  lines.push(`>voice.tts_url=${ttsUrl}`);
+
+  // Only validate and emit TTS fields belonging to the selected provider so hidden
+  // inputs cannot block saves or clobber settings saved for another provider.
+  if (tts !== "off") {
+    const ttsKey = form.clearTtsKey ? "" : (form.ttsKey ?? "").trim();
+    if (!validateKeySafe(ttsKey, HK_KEY_MAX)) throw new LocalizedError("voice.error.key");
+
+    if (tts === "fish") {
+      const ttsModel = (form.ttsModel ?? "").trim();
+      const ttsVoice = (form.ttsVoice ?? "").trim();
+      if (!validateTokenSafe(ttsModel, HK_MODEL_MAX)) throw new LocalizedError("voice.error.model");
+      if (!validateTokenSafe(ttsVoice, HK_VOICE_MAX)) throw new LocalizedError("voice.error.voice");
+      if (form.clearTtsKey) lines.push(">voice.tts_key=");
+      else if (ttsKey) lines.push(`>voice.tts_key=${ttsKey}`);
+      lines.push(`>voice.tts_model=${ttsModel}`);
+      lines.push(`>voice.tts_voice=${ttsVoice}`);
+    } else if (tts === "azure") {
+      const ttsVoice = (form.ttsVoice ?? "").trim();
+      const ttsRegion = (form.ttsRegion === undefined ? AZURE_DEFAULT_REGION : String(form.ttsRegion)).trim();
+      if (!validateTokenSafe(ttsVoice, HK_VOICE_MAX)) throw new LocalizedError("voice.error.voice");
+      if (!validateRegion(ttsRegion)) throw new LocalizedError("voice.error.region");
+      if (form.clearTtsKey) lines.push(">voice.tts_key=");
+      else if (ttsKey) lines.push(`>voice.tts_key=${ttsKey}`);
+      lines.push(`>voice.tts_voice=${ttsVoice}`);
+      lines.push(`>voice.tts_region=${ttsRegion}`);
+    } else if (tts === "relay") {
+      const ttsModel = (form.ttsModel ?? "").trim();
+      const ttsVoice = (form.ttsVoice ?? "").trim();
+      const ttsUrl = (form.ttsUrl ?? "").trim();
+      if (!validateTokenSafe(ttsModel, HK_MODEL_MAX)) throw new LocalizedError("voice.error.model");
+      if (!validateTokenSafe(ttsVoice, HK_VOICE_MAX)) throw new LocalizedError("voice.error.voice");
+      if (!validateRelayUrl(ttsUrl)) throw new LocalizedError("voice.error.url");
+      if (form.clearTtsKey) lines.push(">voice.tts_key=");
+      else if (ttsKey) lines.push(`>voice.tts_key=${ttsKey}`);
+      lines.push(`>voice.tts_model=${ttsModel}`);
+      lines.push(`>voice.tts_voice=${ttsVoice}`);
+      lines.push(`>voice.tts_url=${ttsUrl}`);
+    }
+  }
+
   lines.push(`>voice.hint=${hint ? 1 : 0}`);
   return lines;
 }
@@ -364,20 +398,24 @@ export class VoiceConfigSession {
     await this.sendCommand(">voice.test", timeout);
   }
 
-  async close() {
+  close() {
+    if (this.closed) return this.closed;
     this.online = false;
     for (const waiter of [...this.waiters]) {
       waiter.reject(new LocalizedError("error.CLOSED"));
     }
-    await this.reader?.cancel().catch(() => {});
-    if (this.reading) await this.reading;
-    else this.reader?.releaseLock();
-    let timer;
-    await Promise.race([this.writing, new Promise((resolve) => { timer = setTimeout(resolve, this.timeout); })]);
-    clearTimeout(timer);
-    this.writer?.releaseLock();
-    await this.port.close().catch((e) => {
-      throw new LocalizedError("error.CLOSE", { error: e?.message || e?.name || String(e) });
-    });
+    this.closed = (async () => {
+      await this.reader?.cancel().catch(() => {});
+      if (this.reading) await this.reading;
+      else this.reader?.releaseLock();
+      let timer;
+      await Promise.race([this.writing, new Promise((resolve) => { timer = setTimeout(resolve, this.timeout); })]);
+      clearTimeout(timer);
+      this.writer?.releaseLock();
+      await this.port.close().catch((e) => {
+        throw new LocalizedError("error.CLOSE", { error: e?.message || e?.name || String(e) });
+      });
+    })();
+    return this.closed;
   }
 }

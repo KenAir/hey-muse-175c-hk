@@ -155,6 +155,8 @@ class RedactTest(unittest.TestCase):
             "sdk_token_hint": "the token's first 12 characters, which gadgets.muse.ai shows",
             "refresh_token_hash": "a refresh token's SHA-256 prefix (the Linux rotation journal)",
             "scalar": "a kind of LVGL field in the apps API generator",
+            "stt_key_set": "a boolean flag indicating whether an STT API key is saved",
+            "tts_key_set": "a boolean flag indicating whether a TTS API key is saved",
         }
         found = credential_fields()
         self.assertTrue({"device_key", "vm_auth_token", "access_token", "sdk_token", "password"} <= found, found)
@@ -171,9 +173,15 @@ class RedactTest(unittest.TestCase):
                      f"I (9) sdk_token: stored SDK token {FAKE}, restarting",
                      f">sdk_token={FAKE}", f"hatch.token={ACCESS}",
                      f"Authorization: Bearer {ACCESS}", f"Bearer hatch_refresh:{REFRESH}",
-                     f'"sdk_token":"{FAKE}"'):
+                     f'"sdk_token":"{FAKE}"',
+                     ">voice.tts_key=fish_secret_xyz",
+                     ">voice.tts_key=part1 part2"):
             self.assert_clean(redact.redact_text(line))
             self.assert_clean(redact.redact_bytes(line.encode()))
+        self.assertNotIn("fish_secret_xyz", redact.redact_text(">voice.tts_key=fish_secret_xyz"))
+        spaced = redact.redact_text(">voice.tts_key=part1 part2")
+        self.assertNotIn("part1", spaced)
+        self.assertNotIn("part2", spaced)
         self.assertEqual(redact.redact_text("I (1) mg.face: face thinking"), "I (1) mg.face: face thinking")
 
     def test_a_secret_split_across_pieces(self) -> None:
