@@ -19,6 +19,8 @@ if(CONFIG_MUSE_HK_VOICE)
         "hk_console.c"
         "hk_tts_format.c"
         "hk_tts_router.c"
+        "hk_stt_format.c"
+        "hk_stt_gemini.c"
     )
 endif()
 
