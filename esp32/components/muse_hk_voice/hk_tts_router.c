@@ -239,6 +239,7 @@ static bool perform_tts_http(uint32_t my_gen, const hk_voice_cfg_t *cfg,
     bool opened = false;
     bool cancelled = false;
     bool ok = false;
+    size_t total_written = 0;
     const char *provider_name = "off";
 
     if (bytes_out) {
@@ -421,7 +422,6 @@ static bool perform_tts_http(uint32_t my_gen, const hk_voice_cfg_t *cfg,
         goto cleanup;
     }
 
-    size_t total_written = 0;
     bool id3_resolved = (chunk_idx == 0) || (cfg->tts_mode == HK_TTS_GEMINI);
     uint8_t id3_hdr[10] = {0};
     size_t id3_hdr_len = 0;
