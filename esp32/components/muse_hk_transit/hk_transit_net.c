@@ -335,7 +335,7 @@ static void run_speak_job(int global_slot_idx)
 
     /* Refresh stale or uncached target slot(s) first so spoken ETAs are live. */
     if (single_in_prof >= 0) {
-        hk_transit_eta_t cur;
+        hk_transit_eta_t cur = {0};
         if (xSemaphoreTake(s_state_lock, portMAX_DELAY) == pdTRUE) {
             cur = s_etas[base + single_in_prof];
             xSemaphoreGive(s_state_lock);
@@ -370,7 +370,7 @@ static void run_speak_job(int global_slot_idx)
         }
     }
 
-    hk_transit_eta_t prof_etas[HK_TRANSIT_SLOTS_PER_PROF];
+    hk_transit_eta_t prof_etas[HK_TRANSIT_SLOTS_PER_PROF] = {0};
     if (xSemaphoreTake(s_state_lock, portMAX_DELAY) == pdTRUE) {
         memcpy(prof_etas, &s_etas[base], sizeof(prof_etas));
         xSemaphoreGive(s_state_lock);

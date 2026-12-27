@@ -438,7 +438,7 @@ static void on_ed_bus_key(lv_event_t *e)
 static void on_ed_bus_dir_pick(lv_event_t *e)
 {
     int idx = (int)(intptr_t)lv_event_get_user_data(e);
-    hk_transit_lookup_dirs_res_t res;
+    hk_transit_lookup_dirs_res_t res = {0};
     hk_transit_net_get_bus_dirs(&res);
     if (!res.ok || idx < 0 || idx >= res.dir_count) {
         return;
@@ -455,7 +455,7 @@ static void on_ed_bus_dir_pick(lv_event_t *e)
 static void on_ed_bus_page(lv_event_t *e)
 {
     int delta = (int)(intptr_t)lv_event_get_user_data(e);
-    hk_transit_lookup_stops_res_t res;
+    hk_transit_lookup_stops_res_t res = {0};
     hk_transit_net_get_bus_stops(&res);
     int next = (int)s_ed_bus_page + delta;
     int max_page = res.total_stops > 0 ? (int)((res.total_stops - 1) / HK_TRANSIT_PAGE_STOPS) : 0;
@@ -471,7 +471,7 @@ static void on_ed_bus_page(lv_event_t *e)
 static void on_ed_bus_stop_pick(lv_event_t *e)
 {
     int idx = (int)(intptr_t)lv_event_get_user_data(e);
-    hk_transit_lookup_stops_res_t res;
+    hk_transit_lookup_stops_res_t res = {0};
     hk_transit_net_get_bus_stops(&res);
     if (!res.ok || idx < 0 || idx >= res.count) {
         return;
@@ -535,7 +535,7 @@ static void render_editor_step(void)
         int base = (int)prof * HK_TRANSIT_SLOTS_PER_PROF;
         for (int i = 0; i < HK_TRANSIT_SLOTS_PER_PROF; i++) {
             const hk_transit_slot_t *s = &cfg.slots[base + i];
-            char line[96];
+            char line[128];
             if (s->op == HK_OP_EMPTY) {
                 snprintf(line, sizeof(line), "第 %d 格：(空)", i + 1);
             } else {
@@ -639,10 +639,10 @@ static void render_editor_step(void)
             }
         }
     } else if (s_ed_step == ED_BUS_DIR) {
-        char hdr[48];
+        char hdr[64];
         snprintf(hdr, sizeof(hdr), "%s %s：揀方向", s_ed_op == HK_OP_KMB ? "九巴" : "城巴", s_ed_bus_route);
         lv_label_set_text(s_ed_title_lbl, hdr);
-        hk_transit_lookup_dirs_res_t res;
+        hk_transit_lookup_dirs_res_t res = {0};
         hk_transit_net_get_bus_dirs(&res);
         if (res.busy) {
             lv_obj_t *l = lv_label_create(s_ed_body);
@@ -666,7 +666,7 @@ static void render_editor_step(void)
         char hdr[64];
         snprintf(hdr, sizeof(hdr), "%s 揀上車站", s_ed_bus_route);
         lv_label_set_text(s_ed_title_lbl, hdr);
-        hk_transit_lookup_stops_res_t res;
+        hk_transit_lookup_stops_res_t res = {0};
         hk_transit_net_get_bus_stops(&res);
         if (res.busy) {
             lv_obj_t *l = lv_label_create(s_ed_body);
@@ -681,7 +681,7 @@ static void render_editor_step(void)
         } else {
             s_ed_waiting_stops = false;
             for (int i = 0; i < res.count; i++) {
-                char txt[80];
+                char txt[96];
                 snprintf(txt, sizeof(txt), "%u. %s",
                          (unsigned)(res.page * HK_TRANSIT_PAGE_STOPS + i + 1),
                          res.items[i].name_tc);
@@ -717,7 +717,7 @@ static void render_main_cards(void)
     }
     hk_transit_cfg_t cfg;
     hk_transit_config_get(&cfg);
-    hk_transit_eta_t etas[HK_TRANSIT_TOTAL_SLOTS];
+    hk_transit_eta_t etas[HK_TRANSIT_TOTAL_SLOTS] = {0};
     bool refreshing = false;
     int64_t last_ok_ms = 0;
     hk_transit_net_get_snapshot(etas, &refreshing, &last_ok_ms);
@@ -778,7 +778,7 @@ static void render_main_cards(void)
         lv_label_set_text(c->badge_lbl, btxt);
 
         const char *dest = (e->dest_live[0]) ? e->dest_live : s->dest_name;
-        char title[112];
+        char title[128];
         if (s->stop_name[0] && dest && dest[0]) {
             snprintf(title, sizeof(title), "%s > %s", s->stop_name, dest);
         } else if (dest && dest[0]) {
@@ -836,7 +836,7 @@ static void ui_poll_timer_cb(lv_timer_t *t)
     if (atomic_exchange(&s_voice_done_flag, false)) {
         if (s_voice_done_ok && s_voice_done_text[0]) {
             if (s_voice_overlay) {
-                char heard[192];
+                char heard[256];
                 snprintf(heard, sizeof(heard), "聽到：「%s」\n正在查詢並廣東話報站…", s_voice_done_text);
                 lv_label_set_text(s_voice_status_lbl, LV_SYMBOL_VOLUME_MAX " 查詢中…");
                 lv_label_set_text(s_voice_heard_lbl, heard);
