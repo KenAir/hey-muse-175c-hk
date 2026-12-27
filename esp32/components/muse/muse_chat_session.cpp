@@ -3290,7 +3290,7 @@ static void on_event(cJSON *line)
         pending_event(event, payload, line);
         return;
     }
-    if (s_turn.phase != P_WAIT_REPLY) {
+    if (s_turn.phase != P_WAIT_REPLY || s_turn.local_speak) {
         return;
     }
     bool was = s_turn.agent_busy;
