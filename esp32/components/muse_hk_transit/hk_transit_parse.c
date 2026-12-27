@@ -653,8 +653,9 @@ void hk_transit_match_voice_query(const char *heard_utf8,
         return;
     }
 
-    /* 1. Profile switch intents. */
-    if (strstr(heard_utf8, "放工") || strstr(heard_utf8, "下班") ||
+    /* 1. Profile switch intents (never confuse "下班車" = next vehicle with "下班" = off work). */
+    if (strstr(heard_utf8, "放工") ||
+        (strstr(heard_utf8, "下班") && !strstr(heard_utf8, "下班車")) ||
         strstr(heard_utf8, "返屋企") || strstr(heard_utf8, "回家")) {
         out->kind = HK_VOICE_Q_SWITCH_PROFILE;
         out->target_profile = 1;
