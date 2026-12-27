@@ -40,9 +40,9 @@ def main() -> None:
         sys.exit(f"stamp_modules.py: {version!r} isn't a version for a URL")
     stamp = lambda m: f"{m[1]}{m[2]}?v={version}{m[3]}"
     for module in sorted(site.glob("*.js")):
-        module.write_text(IMPORT.sub(stamp, module.read_text()))
+        module.write_text(IMPORT.sub(stamp, module.read_text(encoding="utf-8")), encoding="utf-8")
     page = site / "index.html"
-    page.write_text(SCRIPT.sub(stamp, page.read_text()))
+    page.write_text(SCRIPT.sub(stamp, page.read_text(encoding="utf-8")), encoding="utf-8")
 
 
 if __name__ == "__main__":

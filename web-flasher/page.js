@@ -26,6 +26,10 @@ import { createTokenMemory } from "./token-memory.js";
 import { readGadgetVersion } from "./version-read.js";
 import { DeviceSettingsSession, SETTINGS, brightnessMin, settingValue, statusRows } from "./device-settings.js";
 import {
+  AZURE_DEFAULT_REGION, AZURE_VOICES, FISH_DEFAULT_MODEL, RELAY_DEFAULT_MODEL,
+  VoiceConfigSession, buildVoiceCommands,
+} from "./voice-config.js";
+import {
   LocalizedError, hasString, initLanguage, language, message, render, renderRich, setLanguage, t, translatePage,
 } from "./i18n.js";
 
@@ -74,8 +78,8 @@ const button = $("install");
 const tokenInput = $("token");
 const allPorts = $("all-ports");
 const pacing = "SerialPort" in window ? installPacedSerial(SerialPort) : null;
-// Without Web Serial the token and settings buttons stay off: these notes say why.
-for (const id of ["token-unsupported", "settings-unsupported"]) {
+// Without Web Serial the token, voice and settings buttons stay off: these notes say why.
+for (const id of ["token-unsupported", "voice-unsupported", "settings-unsupported"]) {
   const note = $(id);   // absent from an older cached index.html
   if (!note || pacing) continue;
   note.dataset.i18n = window.isSecureContext === false ? "install.notAllowed" : "install.unsupported";
@@ -258,9 +262,9 @@ const showRemember = () => {
 const showToken = (entering = false) => {
   const saved = token();
   const done = Boolean(saved) && !entering;
+  $("step-install").className = "card step active";
   $("step-token").className = `card step ${done ? "done" : "active"}`;
-  $("step-install").className = `card step ${done ? "active" : "waiting"}`;
-  $("token-badge").textContent = done ? "✓" : "1";
+  $("token-badge").textContent = done ? "✓" : "2";
   $("token-saved").hidden = !done;
   $("token-entry").hidden = done;
   $("token-hint").textContent = saved ? `${saved.slice(0, 12)}…` : "";
@@ -310,6 +314,7 @@ if (token()) select.focus();
 
 // While the token goes out, Device settings can't take a port.
 let tokenSending = false;
+let voiceRunning = false;
 // Sends the token over `port`, the one picked for this send and no other,
 // saying how it goes in statusEl. `says` gives what to say while sending,
 // once the gadget stored it and on a failure (the install step names the
@@ -735,6 +740,18 @@ const afterInstall = async (s) => {
       failed = true;
       if (!stalled) showStatus(status, message("install.noVersionBecause", { error: error.reason ?? error }), "error");
     },
+    afterFound: async ({ version: foundVersion, sendCommand }) => {
+      if (!versionsMatch(expected, foundVersion)) return;
+      const uiLangEl = $("post-flash-zh-hk");
+      if (!uiLangEl) return;
+      const uiLang = uiLangEl.checked ? "zh_hk" : "en";
+      const ok = await sendCommand(
+        `ui_lang=${uiLang}`,
+        (line) => line.includes(`cmd ui_lang=${uiLang} -> ok`),
+        600,
+      );
+      log.add("voice", ok ? `post-flash ui_lang=${uiLang} confirmed` : `post-flash ui_lang=${uiLang} unconfirmed (continues)`);
+    },
   });
   busy = false;
   if (!found) {
@@ -880,29 +897,36 @@ const renderSettings = () => {
   const installing = portHolds.size > 0 || Boolean(installRun);
   $("settings-connect").textContent = t(online ? "settings.disconnect" : "settings.connect");
   $("settings-connect").disabled =
-    settingsBusy || !pacing || Boolean(settingsClosing) || versionReading || tokenSending || installing;
+    settingsBusy || !pacing || Boolean(settingsClosing) || versionReading || tokenSending || voiceRunning || installing;
   // While the card holds a port, or is still giving one back, the
   // installer and the token step can't open it: they stay off until then.
   // (Closing first on their click wouldn't do: the port picker needs the
   // click's user activation, and closing can take a moment.)
   const holding = Boolean(settings || settingsClosing);
-  // The board stays put while the installer, a token send or a version read uses a port.
-  select.disabled = installing || tokenSending || versionReading;
+  // The board stays put while the installer, a token send, voice wizard or a version read uses a port.
+  select.disabled = installing || tokenSending || voiceRunning || versionReading;
   // The button opens the port before the dialog that closes it: on only once the dialog is defined.
   const dialogDefined = Boolean(customElements.get("ewt-install-dialog"));
-  $("install-activate").disabled = holding || tokenSending || installing || !minFlashBytes || !dialogDefined;
+  $("install-activate").disabled = holding || tokenSending || voiceRunning || installing || !minFlashBytes || !dialogDefined;
   if (backupOpt) {
     backupOpt.disabled = $("backup-pick").disabled = installing || choosingBackup;
     if (choosingBackup || (backupOpt.checked && !backupFolder)) $("install-activate").disabled = true;
   }
   const dialogNote = $("install-dialog-failed");   // absent from an older cached index.html
   if (dialogNote) dialogNote.hidden = !dialogFailed || dialogDefined;
-  $("send-token").disabled = !pacing || holding || tokenSending || installing;
+  $("send-token").disabled = !pacing || holding || tokenSending || voiceRunning || installing;
   // Check version opens a port too, and while a version read holds one
   // the installer and the token step wait as well.
-  $("check-version").disabled = !pacing || holding || tokenSending || versionReading || installing;
+  $("check-version").disabled = !pacing || holding || tokenSending || voiceRunning || versionReading || installing;
   if (versionReading) $("install-activate").disabled = $("send-token").disabled = true;
-  $("settings-holds-port").hidden = $("settings-holds-token").hidden = !holding;
+  const voiceBlocked = !pacing || holding || tokenSending || versionReading || voiceRunning || installing;
+  for (const id of ["voice-read", "voice-write", "voice-test"]) {
+    const btn = $(id);
+    if (btn) btn.disabled = voiceBlocked;
+  }
+  if ($("voice-fields")) $("voice-fields").disabled = voiceRunning;
+  $("settings-holds-port").hidden = $("settings-holds-token").hidden = !holding && !voiceRunning;
+  if ($("settings-holds-voice")) $("settings-holds-voice").hidden = !holding;
   $("settings-reload").hidden = !online;
   $("settings-reload").disabled = settingsBusy;
   $("settings-form").hidden = !confirmed;
@@ -1060,6 +1084,207 @@ $("settings-form").addEventListener("submit", (e) => {
   });
 });
 for (const key of SETTING_KEYS) field(key).addEventListener("input", renderSettings);
+
+// ---- Step 3: Cantonese Voice Wizard & shared-MacBook key clearing ----------
+let lastVoiceStatus = null;
+const renderVoiceSummary = () => {
+  const box = $("voice-current");
+  const textEl = $("voice-summary-text");
+  if (!box || !textEl) return;
+  if (!lastVoiceStatus) {
+    box.hidden = true;
+    return;
+  }
+  box.hidden = false;
+  const s = lastVoiceStatus;
+  const langLabel = t(s.ui_lang === "zh_hk" ? "voice.uiLangZhHk" : "voice.uiLangEn");
+  const sttLabel = t(s.stt === "gemini" ? "voice.sttGemini" : "voice.sttMuse");
+  const ttsKeyMap = { fish: "voice.ttsFish", azure: "voice.ttsAzure", relay: "voice.ttsRelay", off: "voice.ttsOff" };
+  const ttsLabel = t(ttsKeyMap[s.tts] ?? "voice.ttsOff");
+  textEl.textContent = t("voice.summaryLine", {
+    lang: langLabel,
+    stt: sttLabel,
+    sttKey: t(s.stt_key_set ? "voice.keySet" : "voice.keyUnset"),
+    tts: ttsLabel,
+    ttsKey: t(s.tts_key_set ? "voice.keySet" : "voice.keyUnset"),
+  });
+};
+const renderVoiceFields = () => {
+  const sttEl = $("voice-stt");
+  const ttsEl = $("voice-tts");
+  if (!sttEl || !ttsEl) return;
+  if ($("voice-stt-gemini-fields")) $("voice-stt-gemini-fields").hidden = sttEl.value !== "gemini";
+  if ($("voice-tts-key-row")) $("voice-tts-key-row").hidden = ttsEl.value === "off";
+  if ($("voice-tts-fish-fields")) $("voice-tts-fish-fields").hidden = ttsEl.value !== "fish";
+  if ($("voice-tts-azure-fields")) $("voice-tts-azure-fields").hidden = ttsEl.value !== "azure";
+  if ($("voice-tts-relay-fields")) $("voice-tts-relay-fields").hidden = ttsEl.value !== "relay";
+  if ($("voice-tts-azure-custom-row") && $("voice-tts-azure-preset")) {
+    $("voice-tts-azure-custom-row").hidden = $("voice-tts-azure-preset").value !== "__custom__";
+  }
+  if ($("voice-stt-key") && $("voice-stt-key-clear")) {
+    $("voice-stt-key").disabled = $("voice-stt-key-clear").checked;
+  }
+  if ($("voice-tts-key") && $("voice-tts-key-clear")) {
+    $("voice-tts-key").disabled = $("voice-tts-key-clear").checked;
+  }
+  for (const [btnId, inputId] of [["voice-stt-key-toggle", "voice-stt-key"], ["voice-tts-key-toggle", "voice-tts-key"]]) {
+    const btn = $(btnId);
+    const input = $(inputId);
+    if (btn && input) {
+      btn.dataset.i18n = input.type === "password" ? "voice.showKey" : "voice.hideKey";
+      btn.textContent = t(btn.dataset.i18n);
+    }
+  }
+  renderVoiceSummary();
+};
+const applyVoiceStatusToForm = (status) => {
+  lastVoiceStatus = status;
+  if ($("voice-ui-lang")) $("voice-ui-lang").value = status.ui_lang;
+  if ($("voice-stt")) $("voice-stt").value = status.stt;
+  if ($("voice-stt-model")) $("voice-stt-model").value = status.stt_model;
+  if ($("voice-hint")) $("voice-hint").checked = Boolean(status.hint);
+  if ($("voice-tts")) $("voice-tts").value = status.tts;
+  if (status.tts === "fish") {
+    if ($("voice-tts-fish-model")) $("voice-tts-fish-model").value = status.tts_model || FISH_DEFAULT_MODEL;
+    if ($("voice-tts-fish-voice")) $("voice-tts-fish-voice").value = status.tts_voice || "";
+  } else if (status.tts === "azure") {
+    if ($("voice-tts-region")) $("voice-tts-region").value = status.tts_region || AZURE_DEFAULT_REGION;
+    const presetIds = AZURE_VOICES.map((v) => v.id);
+    if ($("voice-tts-azure-preset") && $("voice-tts-azure-custom")) {
+      if (!status.tts_voice || presetIds.includes(status.tts_voice)) {
+        $("voice-tts-azure-preset").value = status.tts_voice || presetIds[0];
+        $("voice-tts-azure-custom").value = "";
+      } else {
+        $("voice-tts-azure-preset").value = "__custom__";
+        $("voice-tts-azure-custom").value = status.tts_voice;
+      }
+    }
+  } else if (status.tts === "relay") {
+    if ($("voice-tts-url")) $("voice-tts-url").value = status.tts_url || "";
+    if ($("voice-tts-relay-model")) $("voice-tts-relay-model").value = status.tts_model || RELAY_DEFAULT_MODEL;
+    if ($("voice-tts-relay-voice")) $("voice-tts-relay-voice").value = status.tts_voice || "";
+  }
+  renderVoiceFields();
+};
+const readVoiceForm = () => {
+  const tts = $("voice-tts")?.value ?? "fish";
+  let ttsModel = "";
+  let ttsVoice = "";
+  let ttsRegion = $("voice-tts-region")?.value ?? AZURE_DEFAULT_REGION;
+  let ttsUrl = "";
+  if (tts === "fish") {
+    ttsModel = $("voice-tts-fish-model")?.value?.trim() || FISH_DEFAULT_MODEL;
+    ttsVoice = $("voice-tts-fish-voice")?.value ?? "";
+  } else if (tts === "azure") {
+    const preset = $("voice-tts-azure-preset")?.value ?? AZURE_VOICES[0].id;
+    ttsVoice = preset === "__custom__" ? ($("voice-tts-azure-custom")?.value ?? "") : preset;
+  } else if (tts === "relay") {
+    ttsModel = $("voice-tts-relay-model")?.value?.trim() || RELAY_DEFAULT_MODEL;
+    ttsVoice = $("voice-tts-relay-voice")?.value ?? "";
+    ttsUrl = $("voice-tts-url")?.value ?? "";
+  }
+  return {
+    uiLang: $("voice-ui-lang")?.value ?? "zh_hk",
+    stt: $("voice-stt")?.value ?? "gemini",
+    sttKey: $("voice-stt-key")?.value ?? "",
+    clearSttKey: Boolean($("voice-stt-key-clear")?.checked),
+    sttModel: $("voice-stt-model")?.value ?? "gemini-2.5-flash-lite",
+    tts,
+    ttsKey: $("voice-tts-key")?.value ?? "",
+    clearTtsKey: Boolean($("voice-tts-key-clear")?.checked),
+    ttsModel,
+    ttsVoice,
+    ttsRegion,
+    ttsUrl,
+    hint: Boolean($("voice-hint")?.checked),
+  };
+};
+const runVoiceTask = async (fn, startMsg) => {
+  if (voiceRunning || settings || settingsClosing || tokenSending || versionReading || portHolds.size > 0 || installRun) return;
+  const statusEl = $("voice-status");
+  const port = await askForPort(statusEl);
+  if (!port) return;
+  voiceRunning = true;
+  renderSettings();
+  showStatus(statusEl, message(startMsg));
+  const session = new VoiceConfigSession(port, { onLog: (line) => log.add("voice", line) });
+  try {
+    await session.connect();
+    await fn(session, statusEl);
+  } catch (e) {
+    log.add("voice", `error: ${e?.message ?? e}`);
+    showStatus(statusEl, e instanceof LocalizedError ? e : message("settings.talkFailed"), "error");
+  } finally {
+    await session.close().catch(() => {});
+    voiceRunning = false;
+    renderSettings();
+  }
+};
+for (const id of ["voice-stt", "voice-tts", "voice-tts-azure-preset", "voice-stt-key-clear", "voice-tts-key-clear"]) {
+  $(id)?.addEventListener("change", renderVoiceFields);
+}
+for (const [btnId, inputId] of [["voice-stt-key-toggle", "voice-stt-key"], ["voice-tts-key-toggle", "voice-tts-key"]]) {
+  $(btnId)?.addEventListener("click", () => {
+    const input = $(inputId);
+    if (!input) return;
+    input.type = input.type === "password" ? "text" : "password";
+    renderVoiceFields();
+  });
+}
+$("voice-read")?.addEventListener("click", () =>
+  runVoiceTask(async (session, statusEl) => {
+    const status = await session.queryStatus();
+    applyVoiceStatusToForm(status);
+    showStatus(statusEl, message("voice.readOk"), "ok");
+  }, "voice.reading"),
+);
+$("voice-form")?.addEventListener("submit", async (e) => {
+  e.preventDefault();
+  const statusEl = $("voice-status");
+  const form = readVoiceForm();
+  try {
+    buildVoiceCommands(form);
+  } catch (err) {
+    showStatus(statusEl, err instanceof LocalizedError ? err : message("voice.error.badValue"), "error");
+    return;
+  }
+  await runVoiceTask(async (session, el) => {
+    const updated = await session.applyForm(form);
+    if ($("voice-stt-key")) $("voice-stt-key").value = "";
+    if ($("voice-tts-key")) $("voice-tts-key").value = "";
+    if ($("voice-stt-key-clear")) $("voice-stt-key-clear").checked = false;
+    if ($("voice-tts-key-clear")) $("voice-tts-key-clear").checked = false;
+    applyVoiceStatusToForm(updated);
+    showStatus(el, message("voice.writeOk"), "ok");
+  }, "voice.writing");
+});
+$("voice-test")?.addEventListener("click", () =>
+  runVoiceTask(async (session, statusEl) => {
+    await session.testVoice();
+    showStatus(statusEl, message("voice.testOk"), "ok");
+  }, "voice.testing"),
+);
+$("clear-all-keys")?.addEventListener("click", () => {
+  memory.clear();
+  tokenInput.value = "";
+  for (const id of ["voice-stt-key", "voice-tts-key"]) {
+    const input = $(id);
+    if (!input) continue;
+    input.value = "";
+    input.type = "password";
+  }
+  for (const id of ["voice-stt-key-clear", "voice-tts-key-clear"]) {
+    if ($(id)) $(id).checked = false;
+  }
+  showStatus($("token-check"), "");
+  showToken();
+  renderVoiceFields();
+  log.add("token", "cleared all entered keys (SDK token, Gemini key, TTS key)");
+  if ($("clear-all-status")) showStatus($("clear-all-status"), message("token.clearAllDone"), "ok");
+});
+redraws.push(renderVoiceFields);
+renderVoiceFields();
+
 // The selected board sets the port filter and pacing; changing it closes
 // the gadget's port.
 select.addEventListener("change", closeSettings);

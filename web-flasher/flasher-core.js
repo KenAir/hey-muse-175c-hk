@@ -77,7 +77,7 @@ export function sha256Hex(bytes) {
 
 // JSON keys whose values are secrets: redact.py's SECRET_KEY_PATTERN, the same
 // text (a token, secret, password, passphrase or PSK, or a named key or
-// scalar, any of them with _hex).
+// scalar, any of them with _hex). Already matches stt_key and tts_key.
 export const SECRET_KEY_PATTERN =
   "(?:[a-z0-9]+_)*(?:token|secret|password|passphrase|psk)(?:_hex)?" +
   "|(?:[a-z0-9]+_)+(?:key|scalar)(?:_hex)?";
@@ -90,7 +90,7 @@ const JSON_FIELD = new RegExp(
   `(["'](?:${SECRET_KEY_PATTERN})["']\\s*:\\s*)(?:"((?:[^"\\\\\\r\\n]|\\\\.)*)("?)|'((?:[^'\\\\\\r\\n]|\\\\.)*)('?))`,
   "gi",
 );
-const CONSOLE_SET = /((?:^|[>\s])(?:sdk_token|hatch\.token\+?|token)=)(\S+)/gi;
+const CONSOLE_SET = /((?:^|[>\s])(?:sdk_token|hatch\.token\+?|token|voice\.(?:stt|tts)_key)=)(\S+)/gi;
 // A Wi-Fi password may hold spaces: the rest of the line after wifi.pass= or wifi=ssid,.
 const CONSOLE_PASS = /((?:^|[>\s])(?:wifi\.pass=|wifi=[^,\r\n]*,))([^\r\n]+)/gi;
 

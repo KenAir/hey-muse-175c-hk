@@ -1,6 +1,7 @@
 <!DOCTYPE html>
 <!--
 Copyright (c) Meta Platforms, Inc. and affiliates.
+Copyright (c) 2026 Hey-Muse Workshop contributors.
 
 Licensed under the Apache License, Version 2.0 (the "License");
 you may not use this file except in compliance with the License.
@@ -14,15 +15,15 @@ WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
 See the License for the specific language governing permissions and
 limitations under the License.
 -->
-<html lang="en">
+<html lang="zh-HK">
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="color-scheme" content="light dark">
-  <title>Muse Gadget Web Flasher</title>
+  <title>Muse 1.75C 廣東話工作坊燒錄工具</title>
   <!-- Scripts come only from this site: the page takes the SDK token and
-       drives the board over Web Serial. Styles: the page's own and ESP Web
-       Tools' components. -->
+       voice keys and drives the board over Web Serial. Styles: the page's own
+       and ESP Web Tools' components. -->
   <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'self'; object-src 'none'; base-uri 'none'; form-action 'none'">
   <!-- ESP Web Tools 10.4.0, vendored (vendor/esp-web-tools/SOURCE.json):
        flasher-hooks.js relies on how this version works. -->
@@ -32,23 +33,26 @@ limitations under the License.
     :root {
       --bg: #f5f6f8; --card: #fff; --text: #1d1f23; --muted: #646b75; --line: #e1e4e9;
       --accent: #2f6fed; --accent-text: #fff; --ok: #1b7f37; --error: #c4262e;
-      --warn-bg: #fff6e6; --warn-line: #f0a020;
+      --danger-bg: #b4232a; --danger-text: #fff;
+      --warn-bg: #fff6e6; --warn-line: #f0a020; --sub-bg: #f0f2f6;
     }
     @media (prefers-color-scheme: dark) {
       :root {
         --bg: #131416; --card: #1d1f23; --text: #e8eaed; --muted: #9aa0a8; --line: #33363c;
         --accent: #5b8ff9; --accent-text: #0b1020; --ok: #4cc26b; --error: #ff6b6b;
-        --warn-bg: #2e2510; --warn-line: #c88a1c;
+        --danger-bg: #b4232a; --danger-text: #fff;
+        --warn-bg: #2e2510; --warn-line: #c88a1c; --sub-bg: #262930;
       }
     }
     * { box-sizing: border-box; }
     body {
-      margin: 0; padding: 3rem 1rem; background: var(--bg); color: var(--text);
-      font: 16px/1.5 system-ui, -apple-system, "Segoe UI", sans-serif;
+      margin: 0; padding: 2.5rem 1rem 3rem; background: var(--bg); color: var(--text);
+      font: 16px/1.55 system-ui, -apple-system, "Segoe UI", "PingFang HK", "Noto Sans TC", "Microsoft JhengHei", "Hiragino Sans", "Yu Gothic UI", Meiryo, sans-serif;
     }
-    main { max-width: 38rem; margin: 0 auto; }
-    h1 { font-size: 1.75rem; margin: 0 0 0.25rem; }
-    .lede { color: var(--muted); margin: 0 0 2rem; }
+    main { max-width: 40rem; margin: 0 auto; }
+    h1 { font-size: 1.65rem; margin: 0 0 0.25rem; }
+    h3 { font-size: 1rem; margin: 1.25rem 0 0.5rem; }
+    .lede { color: var(--muted); margin: 0 0 1.75rem; }
     a { color: var(--accent); }
     code { font: 0.9em ui-monospace, SFMono-Regular, Menlo, monospace; }
 
@@ -58,7 +62,7 @@ limitations under the License.
       transition: border-color 0.2s, box-shadow 0.2s, opacity 0.2s;
     }
     .step.active { border-color: var(--accent); box-shadow: 0 6px 24px rgb(47 111 237 / 0.12); }
-    .step.waiting { opacity: 0.6; }
+    .step.waiting { opacity: 0.72; }
     .step.waiting:hover, .step.waiting:focus-within { opacity: 1; }
     .step-head { display: flex; align-items: center; gap: 0.75rem; min-height: 2rem; }
     .step-head h2 { font-size: 1.1rem; margin: 0; }
@@ -73,30 +77,39 @@ limitations under the License.
     .step-body { margin-top: 1rem; }
     .step-body p { margin: 0 0 0.75rem; }
 
-    label.field { display: block; font-size: 0.85rem; font-weight: 600; margin-bottom: 0.35rem; }
-    input[type="password"], select {
+    label.field { display: block; font-size: 0.85rem; font-weight: 600; margin: 0.85rem 0 0.35rem; }
+    label.field:first-child { margin-top: 0; }
+    input[type="password"], input[type="text"], input[type="url"], select {
       width: 100%; font: inherit; color: inherit; background: var(--bg);
-      border: 1px solid var(--line); border-radius: 8px; padding: 0.6rem 0.75rem;
+      border: 1px solid var(--line); border-radius: 8px; padding: 0.58rem 0.75rem;
     }
     input[type="password"] { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; }
     input:focus, select:focus { outline: 2px solid var(--accent); outline-offset: 1px; }
+    .secret-row { display: flex; gap: 0.5rem; align-items: stretch; }
+    .secret-row input { flex: 1; min-width: 0; }
     .button {
-      font: inherit; font-weight: 600; border: 0; border-radius: 8px; padding: 0.65rem 1.25rem; cursor: pointer;
+      font: inherit; font-weight: 600; border: 0; border-radius: 8px; padding: 0.62rem 1.2rem; cursor: pointer;
       background: var(--accent); color: var(--accent-text);
     }
     .button.secondary { background: var(--line); color: var(--text); }
+    .button.danger { background: var(--danger-bg); color: var(--danger-text); }
+    .button.small { padding: 0.35rem 0.75rem; font-size: 0.85rem; }
     .button:disabled { opacity: 0.5; cursor: default; }
     .install-row { margin: 1rem 0 0.75rem; }
 
     .note { color: var(--muted); font-size: 0.875rem; }
     .warning {
-      background: var(--warn-bg); border-left: 3px solid var(--warn-line); border-radius: 6px;
-      padding: 0.6rem 0.8rem; font-size: 0.9rem; margin: 0.75rem 0 0;
+      background: var(--warn-bg); border: 1px solid var(--warn-line); border-radius: 8px;
+      padding: 0.6rem 0.85rem; font-size: 0.9rem; margin: 0.75rem 0 0;
     }
-    .checkbox { display: flex; gap: 0.5rem; align-items: center; font-size: 0.875rem; color: var(--muted); margin-top: 0.75rem; }
+    .status-box {
+      background: var(--sub-bg); border: 1px solid var(--line); border-radius: 8px;
+      padding: 0.65rem 0.85rem; font-size: 0.875rem; margin: 0.75rem 0;
+    }
+    .checkbox { display: flex; gap: 0.5rem; align-items: center; font-size: 0.875rem; color: var(--muted); margin-top: 0.65rem; }
+    .checkbox strong, .checkbox.primary { color: var(--text); }
     .status { margin: 0.75rem 0 0; font-size: 0.9rem; }
     .warning:empty, [hidden] { display: none; }
-    /* Not display: none: a live region should already be rendered when its first text arrives. */
     .status:empty { margin: 0; }
     .status.ok { color: var(--ok); }
     .status.error { color: var(--error); }
@@ -115,10 +128,12 @@ limitations under the License.
     .settings-grid output { min-width: 3.5rem; text-align: right; font-variant-numeric: tabular-nums; color: var(--muted); }
     .settings-grid [hidden] { display: none; }
     fieldset.bare { border: 0; padding: 0; margin: 0; min-width: 0; }
-    .button-row { display: flex; flex-wrap: wrap; gap: 0.5rem; align-items: center; }
+    .button-row { display: flex; flex-wrap: wrap; gap: 0.5rem; align-items: center; margin-top: 0.85rem; }
     .device-line { margin: 0.75rem 0 0; font-size: 0.9rem; }
     details.fields { margin-top: 1rem; font-size: 0.875rem; }
     details.fields summary { cursor: pointer; color: var(--muted); }
+    details.inline { margin-top: 0.75rem; padding: 0.65rem 0.85rem; background: var(--sub-bg); border-radius: 8px; font-size: 0.875rem; }
+    details.inline summary { cursor: pointer; font-weight: 600; }
     .status-table { width: 100%; border-collapse: collapse; margin-top: 0.5rem; }
     .status-table td { border-top: 1px solid var(--line); padding: 0.3rem 0.5rem 0.3rem 0; vertical-align: top; overflow-wrap: anywhere; }
     .status-table td:first-child { color: var(--muted); width: 45%; }
@@ -127,16 +142,18 @@ limitations under the License.
     .remember-row { display: flex; gap: 0.75rem; align-items: center; flex-wrap: wrap; }
     .remember-row .checkbox { margin-top: 0; }
     .remember .note { margin: 0.35rem 0 0; }
-    .button.small { padding: 0.35rem 0.75rem; font-size: 0.85rem; }
-    .log-row { display: flex; gap: 0.75rem; align-items: center; margin-top: 1rem; }
+    .shared-bar { margin-top: 0.9rem; padding-top: 0.85rem; border-top: 1px solid var(--line); }
+    .log-row { display: flex; gap: 0.75rem; align-items: center; flex-wrap: wrap; margin-top: 1rem; }
+    .voice-group { margin-top: 0.85rem; padding: 0.75rem 0.9rem; background: var(--sub-bg); border-radius: 10px; }
+    .voice-group .field:first-child { margin-top: 0; }
+    .checklist { margin-top: 1.25rem; padding-top: 1rem; border-top: 1px solid var(--line); }
+    .checklist ol { margin: 0.4rem 0 0; padding-left: 1.35rem; font-size: 0.92rem; }
+    .checklist li { margin: 0.35rem 0; }
 
     details.card summary { cursor: pointer; font-weight: 600; }
     details.card[open] summary { margin-bottom: 0.75rem; }
     footer { text-align: center; margin-top: 2rem; }
 
-    :lang(ja) body, body:lang(ja) {
-      font-family: system-ui, -apple-system, "Segoe UI", "Hiragino Sans", "Hiragino Kaku Gothic ProN", "Yu Gothic UI", Meiryo, "Noto Sans JP", sans-serif;
-    }
     .page-head { display: flex; align-items: flex-start; gap: 1rem; }
     .page-head h1 { flex: 1; }
     .lang { flex: none; display: flex; border: 1px solid var(--line); border-radius: 8px; overflow: hidden; margin-top: 0.3rem; }
@@ -151,154 +168,292 @@ limitations under the License.
 <body>
   <main>
     <header class="page-head">
-      <h1 data-i18n="page.title">Muse Gadget Web Flasher</h1>
-      <div class="lang" role="group" aria-label="Language" data-i18n-label="lang.label">
-        <button type="button" data-lang="en" lang="en" aria-pressed="true">EN</button>
-        <button type="button" data-lang="ja" lang="ja" aria-pressed="false">日本語</button>
+      <h1 data-i18n="page.title">Muse 1.75C 廣東話工作坊燒錄工具</h1>
+      <div class="lang" role="group" aria-label="顯示語言" data-i18n-label="lang.label">
+        <button type="button" data-lang="zh-HK" lang="zh-HK" aria-pressed="true">繁中</button>
+        <button type="button" data-lang="en" lang="en" aria-pressed="false">EN</button>
       </div>
     </header>
-    <p class="lede" data-i18n="page.lede">Flash the open source Muse Gadget firmware onto your ESP32 board, straight from Chrome or Edge on a desktop computer.</p>
+    <p class="lede" data-i18n="page.lede">直接經桌面版 Chrome 或 Edge，為 Waveshare ESP32-S3-Touch-AMOLED-1.75C 燒錄廣東話統一韌體、寫入 SDK Token 並設定語音助理。</p>
     <noscript>
+      <p class="warning" lang="zh-HK">此網頁燒錄工具需要 JavaScript。請啟用 JavaScript，並使用桌面版 Chrome 或 Edge。</p>
       <p class="warning" lang="en">The web flasher needs JavaScript. Turn it on and use Chrome or Edge on a desktop computer.</p>
       <p class="warning" lang="ja">このWebフラッシャーにはJavaScriptが必要です。JavaScriptを有効にし、PCのChromeまたはEdgeをご利用ください。</p>
     </noscript>
 
+    <section class="card step active" id="step-install">
+      <div class="step-head">
+        <span class="badge">1</span>
+        <h2 data-i18n="install.heading">一鍵燒錄 1.75C 統一韌體</h2>
+      </div>
+      <div class="step-body">
+        <label class="field" for="board" data-i18n="install.board">開發板型號</label>
+        <select id="board"></select>
+        <p id="board-note" class="warning"></p>
+        <p id="worn-note" class="warning" hidden data-i18n="transfer.wrist">請先除低手錶並平放於桌面，避免晃動喚醒裝置導致更新中斷。</p>
+        <label class="checkbox" id="all-ports-row">
+          <input type="checkbox" id="all-ports"> <span data-i18n="install.allPorts">顯示所有序列埠（不只此開發板的 USB 裝置）</span>
+        </label>
+        <label class="checkbox primary">
+          <input type="checkbox" id="post-flash-zh-hk" checked> <span data-i18n="install.postFlashZhHk">燒錄完成後預設將裝置介面設為繁體中文（香港）</span>
+        </label>
+        <p id="token-warning" class="warning" hidden data-i18n="install.noToken">你尚未輸入 Muse SDK Token。可以先燒錄韌體，但寫入 Token 前無法完成配對。</p>
+        <details class="inline" id="backup-details">
+          <summary data-i18n="install.backupSummary">進階：燒錄前完整備份 Flash（建議首次操作勾選）</summary>
+          <div id="backup-panel" hidden>
+            <label class="checkbox"><input type="checkbox" id="backup-opt">
+              <span data-i18n="backup.label">燒錄前先備份完整 Flash</span>
+            </label>
+            <div id="backup-choice" hidden>
+              <p class="note" data-i18n="backup.note">請揀選私人本機資料夾（避開雲端同步目錄）。備份會建立新檔案，唔會覆蓋舊檔。內容可能包含密碼及配對金鑰；兩次完整讀取需時數分鐘，還原需配合其他工具。</p>
+              <button class="button secondary small" id="backup-pick" type="button" data-i18n="backup.pick">選擇備份資料夾</button>
+              <p id="backup-status" class="status" role="status"></p>
+            </div>
+          </div>
+        </details>
+        <div class="install-row">
+          <esp-web-install-button id="install">
+            <button slot="activate" class="button" id="install-activate" data-i18n="install.button" disabled>連線並燒錄</button>
+            <span slot="unsupported" data-i18n="install.unsupported">你的瀏覽器不支援 Web Serial。請使用桌面版 Chrome 或 Edge。</span>
+            <span slot="not-allowed" data-i18n="install.notAllowed">Web Serial 需要安全連線（https）。</span>
+          </esp-web-install-button>
+        </div>
+        <p class="note" data-i18n="install.note">燒錄期間請保持此分頁在前景。更新會保留你的配對資料、Wi-Fi 設定及 Token。寫入完成後會自動檢查韌體版本、套用預設語言，並寫入已輸入的 Token；之後於 Muse App 完成配對。</p>
+        <p class="note" data-i18n="install.dialogLanguage">注意：底層安裝視窗介面為英文。</p>
+        <p class="note" id="install-dialog-failed" hidden data-i18n="install.dialogFailed">無法載入燒錄元件，請重新整理頁面再試。</p>
+        <p id="install-status" class="status" role="status"></p>
+        <p id="settings-holds-port" class="note" hidden data-i18n="install.holdsPort">步驟 4「機身微調」或步驟 3「語音精靈」正佔用 USB 連接埠，請先完成操作或斷開連線。</p>
+        <div class="log-row">
+          <button id="save-log" class="button secondary" type="button" data-i18n="log.save">下載紀錄（已遮蔽金鑰）</button>
+          <span class="note" data-i18n="log.note">遇到問題？可下載本頁紀錄附喺回報入面。所有 SDK Token、Gemini Key 及 TTS Key 均只會以長度及雜湊指紋顯示。</span>
+        </div>
+      </div>
+    </section>
+
     <section class="card step" id="step-token">
       <div class="step-head">
-        <span class="badge" id="token-badge">1</span>
-        <h2 data-i18n="token.heading">SDK token</h2>
+        <span class="badge" id="token-badge">2</span>
+        <h2 data-i18n="token.heading">寫入 Muse SDK Token</h2>
         <span class="summary" id="token-saved" hidden>
           <code id="token-hint"></code>
-          <a href="#" id="change-token" data-i18n="token.change">Change</a>
-          <a href="#" id="clear-token" data-i18n="token.clear">Clear</a>
+          <a href="#" id="change-token" data-i18n="token.change">更換</a>
+          <a href="#" id="clear-token" data-i18n="token.clear">清除</a>
         </span>
       </div>
       <div class="step-body" id="token-entry">
-        <p><span data-i18n="token.intro.before">A gadget needs your SDK token to pair. Get it from </span><a href="https://gadgets.muse.ai/settings/sdk-tokens">gadgets.muse.ai</a><span data-i18n="token.intro.after"> (Account &gt; SDK tokens). It's sent to the gadget over USB after installing, and the gadget keeps it through updates.</span></p>
-        <label class="field" for="token" data-i18n="token.label">SDK token</label>
+        <p><span data-i18n="token.intro.before">裝置需要你的 SDK Token 先可以配對。請到 </span><a href="https://gadgets.muse.ai/settings/sdk-tokens">gadgets.muse.ai</a><span data-i18n="token.intro.after">（Account > SDK tokens）複製。寫入 USB 後更新韌體亦會保留。</span></p>
+        <label class="field" for="token" data-i18n="token.label">SDK Token</label>
         <input id="token" type="password" placeholder="mgst_…" autocomplete="off" spellcheck="false">
         <p id="token-check" class="status" role="status"></p>
       </div>
       <div class="remember">
         <div class="remember-row">
-          <label class="checkbox"><input type="checkbox" id="token-remember"> <span data-i18n="token.remember">Remember this token on this computer</span></label>
-          <button id="token-forget" class="button secondary small" hidden data-i18n="token.forgetSaved">Forget saved token</button>
+          <label class="checkbox"><input type="checkbox" id="token-remember"> <span data-i18n="token.remember">記住此 Token（共用電腦請勿勾選）</span></label>
+          <button id="token-forget" class="button secondary small" type="button" hidden data-i18n="token.forgetSaved">刪除已記住的 Token</button>
         </div>
-        <p class="note" id="token-remember-note" data-i18n="token.rememberNote">Off unless you tick it. When it's on, the page saves the token in this browser's local storage once it reaches a gadget, unencrypted, so anyone who uses this browser profile on this computer can read it. Untick it or press Forget saved token to delete it.</p>
+        <p class="note" id="token-remember-note" data-i18n="token.rememberNote">預設關閉。勾選後會在成功寫入裝置時以未加密方式存入此瀏覽器 localStorage，共用 MacBook 上任何使用者都可能讀到。完成後建議按下方的清除按鈕。</p>
       </div>
-    </section>
-
-    <section class="card step" id="step-install">
-      <div class="step-head">
-        <span class="badge">2</span>
-        <h2 data-i18n="install.heading">Install</h2>
-      </div>
-      <div class="step-body">
-        <label class="field" for="board" data-i18n="install.board">Board</label>
-        <select id="board"></select>
-        <p id="board-note" class="warning"></p>
-        <p id="worn-note" class="warning" hidden data-i18n="transfer.wrist">Take the gadget off your wrist and set it down first: moving it can wake it and stall the update.</p>
-        <label class="checkbox" id="all-ports-row">
-          <input type="checkbox" id="all-ports"> <span data-i18n="install.allPorts">Show all serial ports, not just this board's USB device</span>
-        </label>
-        <p id="token-warning" class="warning" hidden data-i18n="install.noToken">You haven't entered your SDK token yet. You can install without it, but the gadget can't pair until it has one.</p>
-        <div id="backup-panel" hidden>
-          <label class="checkbox"><input type="checkbox" id="backup-opt">
-            <span data-i18n="backup.label">Back up flash before installing</span>
-          </label>
-          <div id="backup-choice" hidden>
-            <p class="note" data-i18n="backup.note">Choose a private folder outside synced folders. The backup goes into a new file there; no file already in it is replaced. It may contain passwords, pairing keys and recordings. Two full reads can take several minutes. Restore requires separate tools.</p>
-            <button class="button" id="backup-pick" type="button" data-i18n="backup.pick">Choose folder</button>
-            <p id="backup-status" class="status" role="status"></p>
-          </div>
+      <div class="shared-bar">
+        <div class="button-row">
+          <button id="clear-all-keys" class="button danger small" type="button" data-i18n="token.clearAll">一鍵清除本頁所有輸入的金鑰</button>
+          <span class="note" data-i18n="token.sharedHint">工作坊共用 MacBook 提醒：完成設定後請按此按鈕，避免留下個人 API Key。</span>
         </div>
-        <div class="install-row">
-          <esp-web-install-button id="install">
-            <button slot="activate" class="button" id="install-activate" data-i18n="install.button" disabled>Connect &amp; install</button>
-            <span slot="unsupported" data-i18n="install.unsupported">Your browser doesn't support Web Serial. Use Chrome or Edge on a desktop computer.</span>
-            <span slot="not-allowed" data-i18n="install.notAllowed">Web Serial needs a secure (https) connection.</span>
-          </esp-web-install-button>
-        </div>
-        <p class="note" data-i18n="install.note">Keep this tab in front while installing. Updating keeps your pairing, Wi-Fi settings and token. Once the firmware is written, the page checks the version the gadget runs, sends your token and says Done; then you set the gadget up in the Muse app.</p>
-        <p class="note" data-i18n="install.dialogLanguage"></p>
-        <p class="note" id="install-dialog-failed" hidden data-i18n="install.dialogFailed">The installer couldn't load, so this page can't install. Reload the page to try again.</p>
-        <p id="install-status" class="status" role="status"></p>
-        <p id="settings-holds-port" class="note" hidden data-i18n="install.holdsPort">Device settings below is connected to a gadget. Disconnect it there to install.</p>
-        <div class="log-row">
-          <button id="save-log" class="button secondary" data-i18n="log.save">Save log</button>
-          <span class="note" data-i18n="log.note">Something went wrong? Save this page's log and attach it to your report. Your token shows only as its length and a fingerprint.</span>
-        </div>
+        <p id="clear-all-status" class="status" role="status"></p>
       </div>
     </section>
 
     <details class="card" id="already">
-      <summary data-i18n="already.summary">Already installed? Send your token or check the version</summary>
-      <p class="note" data-i18n="already.note">For a gadget running firmware from this page. Pick its port when asked.</p>
+      <summary data-i18n="already.summary">已燒錄過？單獨補寫 Token 或檢查版本</summary>
+      <p class="note" data-i18n="already.note">適用於已運行本頁韌體的裝置。按按鈕後揀選對應 USB 連接埠。</p>
       <div class="button-row">
-        <button id="send-token" class="button secondary" data-i18n="already.send" disabled>Send token to gadget</button>
-        <button id="check-version" class="button secondary" data-i18n="already.checkVersion" disabled>Check version</button>
+        <button id="send-token" class="button secondary" type="button" data-i18n="already.send" disabled>寫入 Token 到裝置</button>
+        <button id="check-version" class="button secondary" type="button" data-i18n="already.checkVersion" disabled>檢查版本</button>
       </div>
-      <p class="note" id="token-unsupported" hidden data-i18n="install.unsupported">Your browser doesn't support Web Serial. Use Chrome or Edge on a desktop computer.</p>
-      <p class="note" id="settings-holds-token" hidden data-i18n="already.holds">Disconnect Device settings below first.</p>
+      <p class="note" id="token-unsupported" hidden data-i18n="install.unsupported">你的瀏覽器不支援 Web Serial。請使用桌面版 Chrome 或 Edge。</p>
+      <p class="note" id="settings-holds-token" hidden data-i18n="already.holds">請先斷開步驟 4「機身微調」或等候步驟 3「語音精靈」完成。</p>
       <p id="token-status" class="status" role="status"></p>
     </details>
 
-    <details class="card" id="settings">
-      <summary data-i18n="settings.summary">Device settings</summary>
-      <p class="note" data-i18n="settings.intro">Read a gadget's settings over USB and change them: screen and sound on boards with the Muse screen UI, and the "Hey Muse" wake word on boards that have one, running firmware from this page. Pick its port when asked. Nothing else on the gadget changes.</p>
-      <div class="button-row">
-        <button id="settings-connect" class="button secondary" data-i18n="settings.connect" disabled>Connect to gadget</button>
-        <button id="settings-reload" class="button secondary" hidden data-i18n="settings.reload">Reload</button>
+    <section class="card step" id="step-voice">
+      <div class="step-head">
+        <span class="badge">3</span>
+        <h2 data-i18n="voice.heading">廣東話語音精靈（STT &amp; TTS 設定）</h2>
       </div>
-      <p class="note" id="settings-unsupported" hidden data-i18n="install.unsupported">Your browser doesn't support Web Serial. Use Chrome or Edge on a desktop computer.</p>
-      <p id="settings-device" class="device-line" hidden></p>
-      <form id="settings-form" hidden>
-        <fieldset id="settings-fields" class="bare">
-          <div class="settings-grid">
-            <label id="label-brightness" for="set-brightness" data-i18n="setting.brightness">Brightness</label>
-            <div id="control-brightness" class="control">
-              <input id="set-brightness" type="range" min="10" max="100" step="1">
-              <output id="out-brightness" for="set-brightness"></output>
-            </div>
-            <label id="label-sleep" for="set-sleep" data-i18n="setting.sleep">Screen sleep</label>
-            <div id="control-sleep" class="control">
-              <input id="set-sleep" type="number" min="0" max="3600" step="1" inputmode="numeric" required>
-              <span class="note" data-i18n="setting.sleepUnit">seconds; 0 keeps it on</span>
-            </div>
-            <label id="label-volume" for="set-volume" data-i18n="setting.volume">Speaker volume</label>
-            <div id="control-volume" class="control">
-              <input id="set-volume" type="range" min="0" max="100" step="1">
-              <output id="out-volume" for="set-volume"></output>
-            </div>
-            <label id="label-speaker" for="set-speaker" data-i18n="setting.speaker">Speaker</label>
-            <div id="control-speaker" class="control">
-              <input id="set-speaker" type="checkbox"> <span class="note" data-i18n="setting.speakerOn">On</span>
-            </div>
-            <label id="label-mic_gain" for="set-mic_gain" data-i18n="setting.mic_gain">Microphone gain</label>
-            <div id="control-mic_gain" class="control">
-              <input id="set-mic_gain" type="range" min="0" max="36" step="1">
-              <output id="out-mic_gain" for="set-mic_gain"></output>
-            </div>
-            <label id="label-wake_word" for="set-wake_word" data-i18n="setting.wake_word">Wake word</label>
-            <div id="control-wake_word" class="control">
-              <input id="set-wake_word" type="checkbox"> <span class="note" data-i18n="setting.wake_wordOn">Listen for "Hey Muse"</span>
-            </div>
-          </div>
-        </fieldset>
+      <div class="step-body">
+        <p class="note" data-i18n="voice.intro">經 USB 直接讀取及設定裝置的介面語言、廣東話語音辨識（Gemini）與發聲引擎（Fish Audio / Azure zh-HK / 自訂 Relay）。金鑰唔會顯示明文，只會喺裝置上安全保存。</p>
         <div class="button-row">
-          <button id="settings-save" type="submit" class="button" data-i18n="settings.save">Save changes</button>
-          <span id="settings-changes" class="note"></span>
+          <button id="voice-read" class="button secondary" type="button" data-i18n="voice.read" disabled>讀取目前語音設定</button>
         </div>
-      </form>
-      <p id="settings-status" class="status" role="status"></p>
-      <details class="fields" id="settings-all" hidden>
-        <summary data-i18n="settings.all">Everything the gadget reports</summary>
-        <table class="status-table"><tbody id="settings-rows"></tbody></table>
-      </details>
-    </details>
+        <div id="voice-current" class="status-box" hidden>
+          <strong data-i18n="voice.summaryTitle">目前裝置狀態：</strong>
+          <span id="voice-summary-text"></span>
+        </div>
+        <form id="voice-form" novalidate>
+          <fieldset id="voice-fields" class="bare">
+            <label class="field" for="voice-ui-lang" data-i18n="voice.uiLangLabel">裝置介面語言</label>
+            <select id="voice-ui-lang">
+              <option value="zh_hk" data-i18n="voice.uiLangZhHk">繁體中文（香港）</option>
+              <option value="en" data-i18n="voice.uiLangEn">English</option>
+            </select>
+
+            <label class="field" for="voice-stt" data-i18n="voice.sttLabel">語音辨識引擎（STT）</label>
+            <select id="voice-stt">
+              <option value="gemini" data-i18n="voice.sttGemini">Gemini 廣東話（推薦）</option>
+              <option value="muse" data-i18n="voice.sttMuse">Muse 原生辨識</option>
+            </select>
+
+            <div class="voice-group" id="voice-stt-gemini-fields">
+              <label class="field" for="voice-stt-key" data-i18n="voice.sttKeyLabel">Gemini API Key</label>
+              <div class="secret-row">
+                <input id="voice-stt-key" type="password" autocomplete="off" spellcheck="false">
+                <button id="voice-stt-key-toggle" class="button secondary small" type="button" data-i18n="voice.showKey">顯示</button>
+              </div>
+              <p class="note" data-i18n="voice.sttKeyNote">留空會保留裝置內已儲存的金鑰，唔會覆寫。</p>
+              <label class="checkbox"><input type="checkbox" id="voice-stt-key-clear"> <span data-i18n="voice.clearSavedKey">清除裝置內已儲存的金鑰</span></label>
+
+              <label class="field" for="voice-stt-model" data-i18n="voice.sttModelLabel">Gemini 模型</label>
+              <select id="voice-stt-model">
+                <option value="gemini-2.5-flash-lite">gemini-2.5-flash-lite</option>
+                <option value="gemini-2.5-flash">gemini-2.5-flash</option>
+              </select>
+
+              <label class="checkbox"><input type="checkbox" id="voice-hint" checked> <span data-i18n="voice.hintLabel">加強香港廣東話口語辨識提示</span></label>
+            </div>
+
+            <label class="field" for="voice-tts" data-i18n="voice.ttsLabel">廣東話發聲引擎（TTS）</label>
+            <select id="voice-tts">
+              <option value="fish" data-i18n="voice.ttsFish">Fish Audio（推薦，自然廣東話）</option>
+              <option value="azure" data-i18n="voice.ttsAzure">Azure Speech（zh-HK）</option>
+              <option value="relay" data-i18n="voice.ttsRelay">OpenAI 相容 / 自訂 Relay</option>
+              <option value="off" data-i18n="voice.ttsOff">靜音純字幕</option>
+            </select>
+
+            <div class="voice-group" id="voice-tts-key-row">
+              <label class="field" for="voice-tts-key" data-i18n="voice.ttsKeyLabel">TTS API Key</label>
+              <div class="secret-row">
+                <input id="voice-tts-key" type="password" autocomplete="off" spellcheck="false">
+                <button id="voice-tts-key-toggle" class="button secondary small" type="button" data-i18n="voice.showKey">顯示</button>
+              </div>
+              <p class="note" data-i18n="voice.ttsKeyNote">留空會保留裝置內已儲存的金鑰；若自訂 Relay 無須認證可留空。</p>
+              <label class="checkbox"><input type="checkbox" id="voice-tts-key-clear"> <span data-i18n="voice.clearSavedKey">清除裝置內已儲存的金鑰</span></label>
+            </div>
+
+            <div class="voice-group" id="voice-tts-fish-fields">
+              <label class="field" for="voice-tts-fish-model" data-i18n="voice.fishModelLabel">Fish 模型</label>
+              <input id="voice-tts-fish-model" type="text" value="s3-pro" autocomplete="off" spellcheck="false">
+              <p class="note" data-i18n="voice.fishModelHint">預設 s3-pro</p>
+              <label class="field" for="voice-tts-fish-voice" data-i18n="voice.fishVoiceLabel">Fish Reference ID（選填）</label>
+              <input id="voice-tts-fish-voice" type="text" autocomplete="off" spellcheck="false">
+            </div>
+
+            <div class="voice-group" id="voice-tts-azure-fields" hidden>
+              <label class="field" for="voice-tts-region" data-i18n="voice.azureRegionLabel">Azure 區域（Region）</label>
+              <input id="voice-tts-region" type="text" value="eastasia" autocomplete="off" spellcheck="false">
+              <label class="field" for="voice-tts-azure-preset" data-i18n="voice.azurePresetLabel">Azure zh-HK 預設聲線</label>
+              <select id="voice-tts-azure-preset">
+                <option value="zh-HK-HiuMaanNeural" data-i18n="voice.azure.hiumaan">曉曼 HiuMaan（女聲，預設）</option>
+                <option value="zh-HK-WanLungNeural" data-i18n="voice.azure.wanlung">雲龍 WanLung（男聲）</option>
+                <option value="zh-HK-HiuGaaiNeural" data-i18n="voice.azure.hiugaai">曉佳 HiuGaai（女聲）</option>
+                <option value="__custom__" data-i18n="voice.azureCustomOption">自訂聲線名稱</option>
+              </select>
+              <div id="voice-tts-azure-custom-row" hidden>
+                <label class="field" for="voice-tts-azure-custom" data-i18n="voice.azureCustomLabel">自訂 Azure Voice 名稱</label>
+                <input id="voice-tts-azure-custom" type="text" autocomplete="off" spellcheck="false">
+              </div>
+            </div>
+
+            <div class="voice-group" id="voice-tts-relay-fields" hidden>
+              <label class="field" for="voice-tts-url" data-i18n="voice.relayUrlLabel">Relay URL</label>
+              <input id="voice-tts-url" type="url" placeholder="https://... / http://192.168.1.20:8000/tts" autocomplete="off" spellcheck="false">
+              <p class="note" data-i18n="voice.relayUrlNote">支援 https://，或區網/本機 IP http://192.168.x.x / 10.x.x.x / 172.16-31.x.x / 127.0.0.1；公網明文 http:// 會被阻擋。</p>
+              <label class="field" for="voice-tts-relay-model" data-i18n="voice.relayModelLabel">Relay 模型</label>
+              <input id="voice-tts-relay-model" type="text" value="tts-1" autocomplete="off" spellcheck="false">
+              <label class="field" for="voice-tts-relay-voice" data-i18n="voice.relayVoiceLabel">Relay 聲線（選填）</label>
+              <input id="voice-tts-relay-voice" type="text" autocomplete="off" spellcheck="false">
+            </div>
+          </fieldset>
+          <div class="button-row">
+            <button id="voice-write" class="button" type="submit" data-i18n="voice.write" disabled>寫入語音設定到裝置</button>
+            <button id="voice-test" class="button secondary" type="button" data-i18n="voice.test" disabled>測試廣東話發聲</button>
+          </div>
+        </form>
+        <p class="note" id="voice-unsupported" hidden data-i18n="install.unsupported">你的瀏覽器不支援 Web Serial。請使用桌面版 Chrome 或 Edge。</p>
+        <p class="note" id="settings-holds-voice" hidden data-i18n="voice.holds">請先斷開步驟 4「機身微調」或等候其他 USB 操作完成。</p>
+        <p id="voice-status" class="status" role="status"></p>
+      </div>
+    </section>
+
+    <section class="card step" id="step-settings">
+      <div class="step-head">
+        <span class="badge">4</span>
+        <h2 data-i18n="settings.summary">機身微調 &amp; 工作坊配對清單</h2>
+      </div>
+      <div class="step-body" id="settings">
+        <p class="note" data-i18n="settings.intro">經 USB 讀取及微調螢幕亮度、自動關屏、音量及「Hey Muse」喚醒詞。揀選裝置對應連接埠即可，唔會改動其他資料。</p>
+        <div class="button-row">
+          <button id="settings-connect" class="button secondary" type="button" data-i18n="settings.connect" disabled>連線機身設定</button>
+          <button id="settings-reload" class="button secondary" type="button" hidden data-i18n="settings.reload">重新讀取</button>
+        </div>
+        <p class="note" id="settings-unsupported" hidden data-i18n="install.unsupported">你的瀏覽器不支援 Web Serial。請使用桌面版 Chrome 或 Edge。</p>
+        <p id="settings-device" class="device-line" hidden></p>
+        <form id="settings-form" hidden>
+          <fieldset id="settings-fields" class="bare">
+            <div class="settings-grid">
+              <label id="label-brightness" for="set-brightness" data-i18n="setting.brightness">螢幕亮度</label>
+              <div id="control-brightness" class="control">
+                <input id="set-brightness" type="range" min="10" max="100" step="1">
+                <output id="out-brightness" for="set-brightness"></output>
+              </div>
+              <label id="label-sleep" for="set-sleep" data-i18n="setting.sleep">自動熄屏時間</label>
+              <div id="control-sleep" class="control">
+                <input id="set-sleep" type="number" min="0" max="3600" step="1" inputmode="numeric" required>
+                <span class="note" data-i18n="setting.sleepUnit">秒（0 代表常亮）</span>
+              </div>
+              <label id="label-volume" for="set-volume" data-i18n="setting.volume">喇叭音量</label>
+              <div id="control-volume" class="control">
+                <input id="set-volume" type="range" min="0" max="100" step="1">
+                <output id="out-volume" for="set-volume"></output>
+              </div>
+              <label id="label-speaker" for="set-speaker" data-i18n="setting.speaker">喇叭</label>
+              <div id="control-speaker" class="control">
+                <input id="set-speaker" type="checkbox"> <span class="note" data-i18n="setting.speakerOn">開啟</span>
+              </div>
+              <label id="label-mic_gain" for="set-mic_gain" data-i18n="setting.mic_gain">咪高峰增益</label>
+              <div id="control-mic_gain" class="control">
+                <input id="set-mic_gain" type="range" min="0" max="36" step="1">
+                <output id="out-mic_gain" for="set-mic_gain"></output>
+              </div>
+              <label id="label-wake_word" for="set-wake_word" data-i18n="setting.wake_word">喚醒詞</label>
+              <div id="control-wake_word" class="control">
+                <input id="set-wake_word" type="checkbox"> <span class="note" data-i18n="setting.wake_wordOn">偵測「Hey Muse」</span>
+              </div>
+            </div>
+          </fieldset>
+          <div class="button-row">
+            <button id="settings-save" type="submit" class="button" data-i18n="settings.save">儲存機身設定</button>
+            <span id="settings-changes" class="note"></span>
+          </div>
+        </form>
+        <p id="settings-status" class="status" role="status"></p>
+        <details class="fields" id="settings-all" hidden>
+          <summary data-i18n="settings.all">裝置完整回報資料</summary>
+          <table class="status-table"><tbody id="settings-rows"></tbody></table>
+        </details>
+
+        <div class="checklist">
+          <h3 data-i18n="checklist.heading">工作坊配對及 Gmail 連線清單</h3>
+          <ol>
+            <li data-i18n="checklist.step1">喺手機開啟 Muse App，登入工作坊帳戶並配對呢部 1.75C 裝置（Bluetooth 配對）。</li>
+            <li data-i18n="checklist.step2">喺 Muse App 為裝置連接現場 Wi-Fi（確保可以連線至 Gemini 及 TTS 服務）。</li>
+            <li data-i18n="checklist.step3">喺 Muse App 內連結 Gmail / 帳戶授權，然後對裝置講「Hey Muse」測試對話。</li>
+            <li data-i18n="checklist.step4">離開共用 MacBook 前，請按步驟 2 的「一鍵清除本頁所有輸入的金鑰」。</li>
+          </ol>
+        </div>
+      </div>
+    </section>
 
     <footer class="note">
-      <span data-i18n="footer.boot.before">Board not showing up? Some boards need you to hold </span><strong>BOOT</strong><span data-i18n="footer.boot.after"> while plugging in USB.</span><span data-i18n="footer.built.before"> Built from </span><a id="commit" href="https://github.com/meta/muse-gadget-sdk">main</a><span data-i18n="footer.built.after">.</span>
+      <span data-i18n="footer.boot.before">搵唔到裝置？部分開發板需按住 </span><strong>BOOT</strong><span data-i18n="footer.boot.after"> 同時插入 USB。</span><span data-i18n="footer.built.before"> 建置版本：</span><a id="commit" href="https://github.com/meta/muse-gadget-sdk">main</a><span data-i18n="footer.built.after"></span>
     </footer>
   </main>
 </body>

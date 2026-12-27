@@ -199,8 +199,8 @@ for (const [what, build] of [
     assert.equal(el("commit").textContent, "an unknown commit");
     assert.equal(el("commit").href, REPO, "the link stays on the repository");
     assert.match(await savedLog(el), /built from an unknown commit \(build\.json: signal timed out\)/);
-    await el("lang-ja").click();
-    assert.equal(el("commit").textContent, STRINGS.ja["footer.built.unknown"], "in Japanese");
+    await el("lang-zh-HK").click();
+    assert.equal(el("commit").textContent, STRINGS["zh-HK"]["footer.built.unknown"], "in zh-HK");
     await el("lang-en").click();
     assert.equal(el("commit").textContent, "an unknown commit", "and back");
   });

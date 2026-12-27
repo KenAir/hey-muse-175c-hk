@@ -1,0 +1,437 @@
+// Copyright (c) 2026 Hey-Muse Workshop contributors.
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//     http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+
+import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
+import { copyFile, mkdtemp, readdir, readFile, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import path from "node:path";
+import test from "node:test";
+import { fileURLToPath } from "node:url";
+
+const dir = fileURLToPath(new URL("../", import.meta.url));
+const {
+  AZURE_DEFAULT_REGION,
+  AZURE_VOICES,
+  FISH_DEFAULT_MODEL,
+  RELAY_DEFAULT_MODEL,
+  STT_MODELS,
+  VoiceConfigSession,
+  buildVoiceCommands,
+  maskLogLine,
+  parseCommandReply,
+  parseVoiceStatus,
+  validateRelayUrl,
+} = await import("../voice-config.js");
+
+class FakeVoicePort {
+  constructor({ onCommand } = {}) {
+    this.commands = [];
+    this.pending = "";
+    this.closed = false;
+    this.onCommand = onCommand;
+    this.state = {
+      ui_lang: "zh_hk",
+      stt: "gemini",
+      stt_key_set: false,
+      stt_model: "gemini-2.5-flash-lite",
+      tts: "fish",
+      tts_key_set: false,
+      tts_model: "s3-pro",
+      tts_voice: "",
+      tts_region: "eastasia",
+      tts_url: "",
+      hint: true,
+    };
+    this._readable = new ReadableStream({ start: (c) => { this.controller = c; } });
+    this._writable = new WritableStream({
+      write: (bytes) => {
+        this.pending += new TextDecoder().decode(bytes);
+        let nl;
+        while ((nl = this.pending.indexOf("\n")) >= 0) {
+          const line = this.pending.slice(0, nl).trim();
+          this.pending = this.pending.slice(nl + 1);
+          if (line) this.handle(line);
+        }
+      },
+    });
+  }
+  get readable() { return this._readable; }
+  get writable() { return this._writable; }
+  async open(options) { this.options = options; }
+  async setSignals(signals) { this.signals = signals; }
+  async close() {
+    if (this._readable.locked || this._writable.locked) throw new TypeError("locked stream");
+    this.closed = true;
+  }
+  emit(text) {
+    // Emit in tiny chunks to exercise streaming line assembly.
+    const bytes = new TextEncoder().encode(text);
+    for (let i = 0; i < bytes.length; i += 3) {
+      this.controller.enqueue(bytes.slice(i, i + 3));
+    }
+  }
+  handle(line) {
+    this.commands.push(line);
+    if (this.onCommand && this.onCommand(line, this) === true) return;
+    if (line === ">voice.status") {
+      this.emit(`@voice ${JSON.stringify(this.state)}\r\n`);
+      this.emit("I (10) muse_ble: cmd voice.status= -> ok\r\n");
+      return;
+    }
+    if (line === ">voice.test") {
+      this.emit("I (11) muse_ble: cmd voice.test= -> ok\r\n");
+      return;
+    }
+    if (!line.startsWith(">")) return;
+    const eq = line.indexOf("=");
+    const cmd = eq >= 0 ? line.slice(1, eq) : line.slice(1);
+    const val = eq >= 0 ? line.slice(eq + 1) : "";
+    if (cmd === "voice.stt_key") {
+      this.state.stt_key_set = val.length > 0;
+      this.emit("I (12) muse_ble: cmd voice.stt_key -> ok\r\n");
+      return;
+    }
+    if (cmd === "voice.tts_key") {
+      this.state.tts_key_set = val.length > 0;
+      this.emit("I (13) muse_ble: cmd voice.tts_key -> ok\r\n");
+      return;
+    }
+    if (cmd === "ui_lang") this.state.ui_lang = val;
+    else if (cmd === "voice.stt") this.state.stt = val;
+    else if (cmd === "voice.stt_model") this.state.stt_model = val;
+    else if (cmd === "voice.tts") this.state.tts = val;
+    else if (cmd === "voice.tts_model") this.state.tts_model = val;
+    else if (cmd === "voice.tts_voice") this.state.tts_voice = val;
+    else if (cmd === "voice.tts_region") this.state.tts_region = val;
+    else if (cmd === "voice.tts_url") this.state.tts_url = val;
+    else if (cmd === "voice.hint") this.state.hint = val === "1";
+    this.emit(`I (14) muse_ble: cmd ${cmd}=${val} -> ok\r\n`);
+  }
+}
+
+test("parseVoiceStatus parses minimal and full @voice lines and ignores other lines", () => {
+  assert.equal(parseVoiceStatus("I (10) muse_ble: unrelated log"), null);
+  const minimal = parseVoiceStatus(
+    '@voice {"ui_lang":"zh_hk","stt":"gemini","stt_key_set":true,"tts":"fish","tts_key_set":false}',
+  );
+  assert.deepEqual(minimal, {
+    ui_lang: "zh_hk",
+    stt: "gemini",
+    stt_key_set: true,
+    stt_model: "gemini-2.5-flash-lite",
+    tts: "fish",
+    tts_key_set: false,
+    tts_model: "",
+    tts_voice: "",
+    tts_region: "eastasia",
+    tts_url: "",
+    hint: true,
+  });
+
+  const full = parseVoiceStatus(
+    '\x1b[0;32m@voice {"ui_lang":"en","stt":"muse","stt_key_set":false,"stt_model":"gemini-2.5-flash",'
+    + '"tts":"azure","tts_key_set":true,"tts_model":"","tts_voice":"zh-HK-HiuMaanNeural",'
+    + '"tts_region":"eastasia","tts_url":"","hint":false}\x1b[0m',
+  );
+  assert.equal(full.ui_lang, "en");
+  assert.equal(full.stt, "muse");
+  assert.equal(full.stt_model, "gemini-2.5-flash");
+  assert.equal(full.tts, "azure");
+  assert.equal(full.tts_key_set, true);
+  assert.equal(full.tts_voice, "zh-HK-HiuMaanNeural");
+  assert.equal(full.hint, false);
+
+  assert.throws(() => parseVoiceStatus("@voice {broken"));
+  assert.throws(() => parseVoiceStatus('@voice {"error":"oom"}'));
+  assert.throws(() => parseVoiceStatus('@voice {"ui_lang":"fr","stt":"gemini","stt_key_set":true,"tts":"fish","tts_key_set":false}'));
+  assert.throws(() => parseVoiceStatus('@voice {"ui_lang":"zh_hk","stt":"whisper","stt_key_set":true,"tts":"fish","tts_key_set":false}'));
+  assert.throws(() => parseVoiceStatus('@voice {"ui_lang":"zh_hk","stt":"gemini","stt_key_set":true,"tts":"polly","tts_key_set":false}'));
+});
+
+test("buildVoiceCommands emits exact ordered lines and preserves saved keys when empty", () => {
+  assert.deepEqual(
+    buildVoiceCommands({
+      uiLang: "zh_hk",
+      stt: "gemini",
+      sttKey: "",
+      sttModel: "gemini-2.5-flash-lite",
+      tts: "fish",
+      ttsKey: "",
+      ttsModel: FISH_DEFAULT_MODEL,
+      ttsVoice: "ref-123",
+      ttsRegion: AZURE_DEFAULT_REGION,
+      ttsUrl: "",
+      hint: true,
+    }),
+    [
+      ">ui_lang=zh_hk",
+      ">voice.stt=gemini",
+      ">voice.stt_model=gemini-2.5-flash-lite",
+      ">voice.tts=fish",
+      ">voice.tts_model=s3-pro",
+      ">voice.tts_voice=ref-123",
+      ">voice.tts_region=eastasia",
+      ">voice.tts_url=",
+      ">voice.hint=1",
+    ],
+  );
+
+  assert.deepEqual(
+    buildVoiceCommands({
+      uiLang: "en",
+      stt: "gemini",
+      sttKey: "AIzaSyTestKey1234",
+      sttModel: "gemini-2.5-flash",
+      tts: "relay",
+      ttsKey: "relay_secret_5678",
+      ttsModel: RELAY_DEFAULT_MODEL,
+      ttsVoice: "alloy",
+      ttsRegion: "eastasia",
+      ttsUrl: "https://my-worker.workers.dev/tts",
+      hint: false,
+    }),
+    [
+      ">ui_lang=en",
+      ">voice.stt=gemini",
+      ">voice.stt_key=AIzaSyTestKey1234",
+      ">voice.stt_model=gemini-2.5-flash",
+      ">voice.tts=relay",
+      ">voice.tts_key=relay_secret_5678",
+      ">voice.tts_model=tts-1",
+      ">voice.tts_voice=alloy",
+      ">voice.tts_region=eastasia",
+      ">voice.tts_url=https://my-worker.workers.dev/tts",
+      ">voice.hint=0",
+    ],
+  );
+
+  // Explicit clear flags emit empty key writes.
+  assert.deepEqual(
+    buildVoiceCommands({
+      uiLang: "zh_hk",
+      stt: "muse",
+      sttKey: "ignored-when-clearing",
+      clearSttKey: true,
+      sttModel: STT_MODELS[0],
+      tts: "off",
+      clearTtsKey: true,
+      ttsModel: "",
+      ttsVoice: "",
+      ttsRegion: "",
+      ttsUrl: "",
+      hint: true,
+    }),
+    [
+      ">ui_lang=zh_hk",
+      ">voice.stt=muse",
+      ">voice.stt_key=",
+      ">voice.stt_model=gemini-2.5-flash-lite",
+      ">voice.tts=off",
+      ">voice.tts_key=",
+      ">voice.tts_model=",
+      ">voice.tts_voice=",
+      ">voice.tts_region=",
+      ">voice.tts_url=",
+      ">voice.hint=1",
+    ],
+  );
+
+  assert.throws(() => buildVoiceCommands({ uiLang: "zh_hk", stt: "gemini", tts: "relay", ttsUrl: "http://example.com/tts" }));
+  assert.throws(() => buildVoiceCommands({ uiLang: "zh_hk", stt: "gemini", tts: "azure", ttsRegion: "EastAsia" }));
+  assert.throws(() => buildVoiceCommands({ uiLang: "zh_hk", stt: "gemini", sttKey: "bad\nkey", tts: "off" }));
+  assert.throws(() => buildVoiceCommands({ uiLang: "zh_hk", stt: "gemini", sttModel: "", tts: "off" }));
+  assert.ok(AZURE_VOICES.some((v) => v.id === "zh-HK-HiuMaanNeural"));
+});
+
+test("validateRelayUrl enforces HTTPS or private RFC1918/loopback IPv4 HTTP", () => {
+  for (const ok of [
+    "",
+    "https://my-worker.workers.dev/tts",
+    "https://tts.example.com:8443/v1/audio/speech",
+    "https://[::1]:8443/tts",
+    "http://192.168.1.20:8000/tts",
+    "http://10.0.0.5/tts",
+    "http://172.16.0.1:9000/tts",
+    "http://172.31.255.254/tts",
+    "http://127.0.0.1:8080/tts",
+  ]) {
+    assert.equal(validateRelayUrl(ok), true, `expected allow: ${ok}`);
+  }
+  for (const bad of [
+    "http://example.com/tts",
+    "http://127.0.0.2/tts",
+    "http://172.15.255.254/tts",
+    "http://172.32.0.1/tts",
+    "http://192.169.1.1/tts",
+    "http://user@192.168.1.20/tts",
+    "http://192.168.1.20.evil.com/tts",
+    "http://192.168.01.20/tts",
+    "http://192.168.1.20:0/tts",
+    "http://192.168.1.20:70000/tts",
+    "https://",
+    "https://user:pass@example.com/tts",
+    "https://example.com\\@evil.com/tts",
+    "ftp://example.com/tts",
+    "https://example.com/has space",
+    `https://example.com/${"a".repeat(190)}`,
+  ]) {
+    assert.equal(validateRelayUrl(bad), false, `expected reject: ${bad}`);
+  }
+});
+
+test("maskLogLine redacts voice keys in console lines and JSON", () => {
+  const fish = "fish_super_secret_12345";
+  const gemini = "AIzaSyGeminiSecret_98765";
+  const token = "mgst_FAKEfakeFAKEfake0123456789abcdef";
+  const samples = [
+    `>voice.tts_key=${fish}`,
+    `>voice.stt_key=${gemini}`,
+    `sending voice.tts_key=${fish} to gadget`,
+    JSON.stringify({ stt_key: gemini, tts_key: fish, sdk_token: token }),
+    `>sdk_token=${token}`,
+  ];
+  for (const s of samples) {
+    const masked = maskLogLine(s);
+    assert.ok(!masked.includes(fish), masked);
+    assert.ok(!masked.includes(gemini), masked);
+    assert.ok(!masked.includes(token), masked);
+  }
+  assert.match(maskLogLine(`>voice.tts_key=${fish}`), /^>voice\.tts_key=<redacted: \d+ chars, sha256 [0-9a-f]{8}>$/);
+  assert.equal(maskLogLine("I (1) muse_ble: cmd voice.tts=fish -> ok"), "I (1) muse_ble: cmd voice.tts=fish -> ok");
+});
+
+test("parseCommandReply matches firmware secret and non-secret reply formats", () => {
+  assert.deepEqual(parseCommandReply("I (12) muse_ble: cmd voice.stt_key -> ok", "voice.stt_key", "secret"), { ok: true });
+  assert.deepEqual(
+    parseCommandReply("I (12) muse_ble: cmd voice.tts_key -> error: bad value", "voice.tts_key", "secret"),
+    { ok: false, error: "error: bad value" },
+  );
+  assert.deepEqual(parseCommandReply("I (14) muse_ble: cmd ui_lang=zh_hk -> ok", "ui_lang", "zh_hk"), { ok: true });
+  assert.deepEqual(
+    parseCommandReply("I (14) muse_ble: cmd voice.stt -> error: busy: another setup is running, try again", "voice.stt", "gemini"),
+    { ok: false, error: "error: busy: another setup is running, try again" },
+  );
+  assert.equal(parseCommandReply("I (14) muse_ble: cmd voice.tts=fish -> ok", "voice.stt", "gemini"), null);
+});
+
+test("VoiceConfigSession reads status, applies form with masked logs, tests voice, and closes cleanly", async () => {
+  const logs = [];
+  const port = new FakeVoicePort();
+  const session = new VoiceConfigSession(port, { timeout: 200, onLog: (line) => logs.push(line) });
+  await session.connect();
+  assert.deepEqual(port.options, { baudRate: 115200 });
+  assert.deepEqual(port.signals, { dataTerminalReady: false, requestToSend: false });
+
+  const before = await session.queryStatus();
+  assert.equal(before.stt_key_set, false);
+  assert.equal(before.tts_key_set, false);
+
+  const after = await session.applyForm({
+    uiLang: "zh_hk",
+    stt: "gemini",
+    sttKey: "AIzaSyLiveSecretKey_1234",
+    sttModel: "gemini-2.5-flash-lite",
+    tts: "azure",
+    ttsKey: "AzureLiveSecretKey_5678",
+    ttsModel: "",
+    ttsVoice: "zh-HK-HiuMaanNeural",
+    ttsRegion: "eastasia",
+    ttsUrl: "",
+    hint: true,
+  });
+  assert.equal(after.stt_key_set, true);
+  assert.equal(after.tts_key_set, true);
+  assert.equal(after.tts, "azure");
+  assert.equal(after.tts_voice, "zh-HK-HiuMaanNeural");
+  assert.ok(logs.length > 0);
+  for (const line of logs) {
+    assert.ok(!line.includes("AIzaSyLiveSecretKey_1234"), line);
+    assert.ok(!line.includes("AzureLiveSecretKey_5678"), line);
+  }
+
+  await session.testVoice();
+  assert.equal(port.commands.at(-1), ">voice.test");
+  await session.close();
+  assert.equal(port.closed, true);
+
+  // Test error propagation from >voice.test.
+  const busyPort = new FakeVoicePort({
+    onCommand: (line, p) => {
+      if (line === ">voice.test") {
+        p.emit("I (20) muse_ble: cmd voice.test= -> error: busy or not ready\r\n");
+        return true;
+      }
+      return false;
+    },
+  });
+  const s2 = new VoiceConfigSession(busyPort, { timeout: 200 });
+  await s2.connect();
+  await assert.rejects(s2.testVoice(), /busy or not ready/);
+  await s2.close();
+  assert.equal(busyPort.closed, true);
+});
+
+test("boards.json contains exactly 1 entry: muse-waveshare-s3-175c", async () => {
+  const boards = JSON.parse(await readFile(path.join(dir, "boards.json"), "utf8"));
+  assert.equal(boards.length, 1);
+  assert.equal(boards[0].board, "muse-waveshare-s3-175c");
+  assert.deepEqual(boards[0].usb, ["303a:1001"]);
+});
+
+test("index.html keeps strict CSP and 4-step HK workshop controls", async () => {
+  const html = await readFile(path.join(dir, "index.html"), "utf8");
+  assert.match(
+    html,
+    /<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'self'; object-src 'none'; base-uri 'none'; form-action 'none'">/,
+  );
+  for (const id of [
+    "step-install",
+    "step-token",
+    "step-voice",
+    "step-settings",
+    "post-flash-zh-hk",
+    "clear-all-keys",
+    "voice-read",
+    "voice-write",
+    "voice-test",
+    "voice-stt",
+    "voice-stt-key",
+    "voice-tts",
+    "voice-tts-key",
+    "voice-tts-url",
+    "voice-tts-region",
+  ]) {
+    assert.ok(html.includes(`id="${id}"`), `missing #${id}`);
+  }
+  assert.match(html, /id="post-flash-zh-hk"[^>]*\bchecked\b/);
+  assert.doesNotMatch(html, /id="token-remember"[^>]*\bchecked\b/);
+});
+
+test("stamp_modules.py stamps voice-config.js imports cleanly", async (t) => {
+  const site = await mkdtemp(path.join(tmpdir(), "wf-stamp-"));
+  t.after(() => rm(site, { recursive: true, force: true }));
+  for (const name of await readdir(dir)) {
+    if (name.endsWith(".js") || name === "index.html") {
+      await copyFile(path.join(dir, name), path.join(site, name));
+    }
+  }
+  const py = process.platform === "win32" ? "python" : "python3";
+  execFileSync(py, [path.join(dir, "stamp_modules.py"), site, "abc1234"]);
+  const pageJs = await readFile(path.join(site, "page.js"), "utf8");
+  const voiceJs = await readFile(path.join(site, "voice-config.js"), "utf8");
+  assert.match(pageJs, /\.\/voice-config\.js\?v=abc1234/);
+  assert.match(voiceJs, /\.\/flasher-core\.js\?v=abc1234/);
+  assert.match(voiceJs, /\.\/i18n\.js\?v=abc1234/);
+});

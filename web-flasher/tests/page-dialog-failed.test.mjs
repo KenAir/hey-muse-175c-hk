@@ -113,7 +113,13 @@ Object.defineProperty(globalThis, "navigator", {
 const missing = new Set();
 // Shaped like fetch's Response where the page reads it: ok and json().
 globalThis.fetch = async (path) => {
-  if (path === "boards.json") return { ok: true, json: async () => JSON.parse(await readFile(new URL(path, dir), "utf8")) };
+  if (path === "boards.json") {
+    const boards = JSON.parse(await readFile(new URL(path, dir), "utf8"));
+    return {
+      ok: true,
+      json: async () => boards.length >= 2 ? boards : [...boards, { board: "test-other-board", name: "Test Other Board" }],
+    };
+  }
   if (path.endsWith("/manifest.json") && !missing.has(path)) {
     return { ok: true, json: async () => ({ version: "1.0.0", min_flash_bytes: 4 * 1024 * 1024 }) };
   }

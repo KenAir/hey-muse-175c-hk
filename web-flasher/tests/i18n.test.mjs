@@ -47,42 +47,53 @@ const KEEP = [
   "gadgets.muse.ai", "Account > SDK tokens", "Muse", "ESP32", "Chrome", "Edge", "Web Serial", "USB", "Wi-Fi",
   "SDK", "https", "Seeed", "Watcher", "Dual_Serial", "PORT", "MB", "dBm", "VM", "IP",
 ];
-// The contributor's own Japanese says "serial chat" here.
-const REWORDED = { "status.chat": ["USB"] };
+// The contributor's own Japanese says "serial chat" here; zh-HK drops a few English words when rephrased naturally.
+const REWORDED = { "status.chat": ["USB"], "voice.error.key": ["ASCII"], "voice.error.url": ["IPv4"] };
+const CJK = /[\u3040-\u30ff\u4e00-\u9fff]/;
 const decode = (text) =>
   text.replace(/&gt;/g, ">").replace(/&lt;/g, "<").replace(/&quot;/g, '"').replace(/&amp;/g, "&");
 const squash = (text) => text.replace(/\s+/g, " ");
 
-test("every key is in both languages, and nothing else is", () => {
+test("every key is in all languages, and nothing else is", () => {
+  assert.deepEqual(Object.keys(STRINGS["zh-HK"]), Object.keys(STRINGS.en));
   assert.deepEqual(Object.keys(STRINGS.ja), Object.keys(STRINGS.en));
   for (const lang of LANGUAGES) {
     for (const [key, value] of Object.entries(STRINGS[lang])) assert.equal(typeof value, "string", `${lang} ${key}`);
   }
 });
 
-test("placeholders, code, bold and untranslatable words match in Japanese", () => {
+test("placeholders, code, bold and untranslatable words match across languages", () => {
   for (const [key, en] of Object.entries(STRINGS.en)) {
-    const jaText = STRINGS.ja[key];
-    assert.deepEqual(placeholders(jaText), placeholders(en), key);
-    assert.deepEqual(codeSpans(jaText), codeSpans(en), key);
-    assert.equal(jaText.split("**").length, en.split("**").length, key);
-    for (const word of KEEP) {
-      if (en.includes(word) && !REWORDED[key]?.includes(word)) assert.ok(jaText.includes(word), `${key}: ${word}`);
+    for (const lang of ["zh-HK", "ja"]) {
+      const text = STRINGS[lang][key];
+      assert.deepEqual(placeholders(text), placeholders(en), `${lang} ${key}`);
+      assert.deepEqual(codeSpans(text), codeSpans(en), `${lang} ${key}`);
+      assert.equal(text.split("**").length, en.split("**").length, `${lang} ${key}`);
+      for (const word of KEEP) {
+        if (en.includes(word) && !REWORDED[key]?.includes(word)) assert.ok(text.includes(word), `${lang} ${key}: ${word}`);
+      }
     }
   }
 });
 
-test("every Japanese string is translated", () => {
-  // install.dialogLanguage is Japanese only (the installer is English); the
-  // footer's closing "." has no Japanese counterpart.
+test("every zh-HK and Japanese string is translated", () => {
+  // install.dialogLanguage is non-empty for zh-HK/ja (the installer is English); the
+  // footer's closing "." has no CJK counterpart.
   const emptyEn = ["install.dialogLanguage"];
-  const emptyJa = ["footer.built.after"];
+  const emptyCjk = ["footer.built.after"];
   const names = ["status.device.hatch.vm"];   // "Muse VM"
+  const latinOk = new Set([
+    "token.label", "voice.uiLangEn", "voice.sttKeyLabel", "voice.ttsFish",
+    "voice.ttsAzure", "voice.ttsKeyLabel", "voice.relayUrlLabel",
+  ]);
   for (const [key, en] of Object.entries(STRINGS.en)) {
-    const jaText = STRINGS.ja[key];
-    if (emptyJa.includes(key)) assert.equal(jaText, "", key);
-    else if (names.includes(key)) assert.equal(jaText, en, key);
-    else assert.match(jaText, JAPANESE, key);
+    for (const lang of ["zh-HK", "ja"]) {
+      const text = STRINGS[lang][key];
+      if (emptyCjk.includes(key)) assert.equal(text, "", `${lang} ${key}`);
+      else if (names.includes(key)) assert.equal(text, en, `${lang} ${key}`);
+      else if (latinOk.has(key)) assert.ok(text.trim(), `${lang} ${key}`);
+      else assert.match(text, lang === "ja" ? JAPANESE : CJK, `${lang} ${key}`);
+    }
     if (emptyEn.includes(key)) assert.equal(en, "", key);
     else assert.ok(en.trim(), key);
   }
@@ -100,30 +111,33 @@ test("every key the page and scripts use exists", () => {
   for (const key of used) assert.ok(Object.hasOwn(STRINGS.en, key), key);
 });
 
-test("the page's English is the table's, and no visible text bypasses it", () => {
+test("the page's default zh-HK text is the table's, and no visible text bypasses it", () => {
   const body = html.slice(html.indexOf("<body>"), html.indexOf("</body>"));
   // Leaf elements carrying data-i18n: their text matches the table.
   const leaf = /<(\w+)([^>]*?)\sdata-i18n="([^"]+)"([^>]*)>([^<]*)<\/\1>/g;
   let count = 0;
   for (const [, , , key, , text] of body.matchAll(leaf)) {
-    assert.equal(squash(decode(text)), squash(STRINGS.en[key]), key);
+    assert.equal(squash(decode(text)), squash(STRINGS["zh-HK"][key]), key);
     count++;
   }
-  assert.ok(count > 35, String(count));
+  assert.ok(count > 50, String(count));
   for (const [, label, key] of body.matchAll(/aria-label="([^"]+)" data-i18n-label="([^"]+)"/g)) {
-    assert.equal(label, STRINGS.en[key], key);
+    assert.equal(label, STRINGS["zh-HK"][key], key);
   }
-  // Whatever text is left is untranslatable: names, the link to the token
+  // Whatever text is left is untranslatable: names, model IDs, link to the token
   // page, the commit link, the language names and the step numbers.
   const rest = body
     .replace(/<noscript>[\s\S]*?<\/noscript>/, "")
     .replace(leaf, "")
     .replace(/<[^>]+>/g, " ");
   const words = squash(decode(rest)).trim().split(" ").filter(Boolean);
-  assert.deepEqual(words.sort(), ["1", "2", "BOOT", "EN", "gadgets.muse.ai", "main", "日本語"].sort());
+  assert.deepEqual(
+    words.sort(),
+    ["1", "2", "3", "4", "BOOT", "EN", "gadgets.muse.ai", "gemini-2.5-flash", "gemini-2.5-flash-lite", "main", "繁中"].sort(),
+  );
 });
 
-test("the no-JavaScript message is the table's, in both languages", () => {
+test("the no-JavaScript message is the table's, in all languages", () => {
   const noscript = html.match(/<noscript>([\s\S]*?)<\/noscript>/)[1];
   for (const lang of LANGUAGES) {
     const text = noscript.match(new RegExp(`<p class="warning" lang="${lang}">([^<]*)</p>`))?.[1];
@@ -210,7 +224,7 @@ const pageDocument = () => {
 test("switching language redraws every marked element, the title and <html lang>", () => {
   const doc = pageDocument();
   assert.ok(doc.elements.length > 40);
-  for (const lang of ["ja", "en", "ja"]) {
+  for (const lang of ["zh-HK", "en", "zh-HK"]) {
     setLanguage(lang);
     translatePage(doc);
     assert.equal(doc.documentElement.lang, lang);
@@ -228,6 +242,7 @@ test("the choice persists; the browser's language counts only until one is made"
   const store = new Map();
   const storage = { getItem: (k) => store.get(k) ?? null, setItem: (k, v) => store.set(k, String(v)) };
   assert.equal(initLanguage({ storage, languages: ["en-US", "ja"] }), "en");
+  assert.equal(initLanguage({ storage, languages: ["zh-HK", "en"] }), "zh-HK");
   assert.equal(initLanguage({ storage, languages: ["ja-JP", "en"] }), "ja");
   assert.equal(store.size, 0);   // detecting stores nothing
   setLanguage("en", { storage });
@@ -235,16 +250,17 @@ test("the choice persists; the browser's language counts only until one is made"
   assert.equal(initLanguage({ storage, languages: ["ja-JP"] }), "en");
   setLanguage("ja", { storage });
   assert.equal(initLanguage({ storage, languages: ["en-US"] }), "ja");
-  // Unknown languages are refused and stored junk is ignored.
+  // Unknown languages are refused and stored junk is ignored (falls back to zh-HK default).
   assert.equal(setLanguage("fr", { storage }), "ja");
   assert.equal(store.get(STORAGE_KEY), "ja");
   store.set(STORAGE_KEY, "__proto__");
-  assert.equal(initLanguage({ storage, languages: [] }), "en");
+  assert.equal(initLanguage({ storage, languages: [] }), "zh-HK");
   // Storage that throws (blocked cookies) still lets the page switch.
   const broken = { getItem: () => { throw new Error("blocked"); }, setItem: () => { throw new Error("blocked"); } };
   assert.equal(initLanguage({ storage: broken, languages: ["ja"] }), "ja");
   assert.equal(setLanguage("en", { storage: broken }), "en");
-  assert.equal(initLanguage(), "en");
+  assert.equal(initLanguage(), "zh-HK");
+  setLanguage("en");
 });
 
 test("messages and errors follow the language after they're made", () => {
@@ -281,7 +297,7 @@ test("board notes become bold and code elements, and markup stays text", () => {
     [["#text", "Pick the "], ["strong", "second"], ["#text", " port: "], ["code", "read-flash 0 ALL x.bin"], ["#text", " <img src=x onerror=alert(1)>"]],
   );
   ja(() => {
-    renderRich(el, t("note.muse-sensecap-watcher"));
-    assert.deepEqual(el.children.filter((c) => c.localName).map((c) => c.localName), ["strong", "strong", "code"]);
+    renderRich(el, t("note.muse-waveshare-s3-175c"));
+    assert.deepEqual(el.children.filter((c) => c.localName).map((c) => c.localName), ["strong"]);
   })();
 });

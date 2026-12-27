@@ -175,7 +175,13 @@ const fetches = [];   // what the page asked for, with the options that matter h
 const timeoutsOf = (path) => fetches.filter((f) => f.path === path).map((f) => f.timeout);
 globalThis.fetch = async (path, options = {}) => {
   fetches.push({ path, cache: options.cache, timeout: timeouts.get(options.signal) });
-  if (path === "boards.json") return { ok: true, json: async () => JSON.parse(await readFile(new URL(path, dir), "utf8")) };
+  if (path === "boards.json") {
+    const boards = JSON.parse(await readFile(new URL(path, dir), "utf8"));
+    return {
+      ok: true,
+      json: async () => boards.length >= 2 ? boards : [...boards, { board: "test-other-board", name: "Test Other Board" }],
+    };
+  }
   if (stallFirst && path.endsWith("/manifest.json")) {
     stallFirst = false;
     return new Promise((resolve, reject) => {

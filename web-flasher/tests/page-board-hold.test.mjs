@@ -149,7 +149,14 @@ Object.defineProperty(globalThis, "navigator", {
 });
 AbortSignal.timeout = () => new AbortController().signal;
 globalThis.fetch = async (path) => {
-  if (path === "boards.json") return { ok: true, json: async () => JSON.parse(await readFile(new URL(path, dir), "utf8")) };
+  if (path === "boards.json") {
+    const boards = JSON.parse(await readFile(new URL(path, dir), "utf8"));
+    const watcher = { board: "muse-sensecap-watcher", name: "Seeed Studio SenseCAP Watcher", usb: ["1a86:55d2"], pacing: { chunk: 32, factor: 2 } };
+    return {
+      ok: true,
+      json: async () => boards.some((b) => b.board === watcher.board) ? boards : [...boards, watcher],
+    };
+  }
   if (path.endsWith("/manifest.json")) return { ok: true, json: async () => ({ version: "1.0.0", min_flash_bytes: 4 * 1024 * 1024 }) };
   throw new TypeError("not found");
 };
@@ -442,8 +449,8 @@ test("the backup's status says ok or error, and follows the language", async (t)
   await chooseBackup("gadget-private.bin");
   assert.equal(status.textContent, STRINGS.en["backup.ready"]);
   assert.equal(status.className, "status ok");
-  await el("lang-ja").click();
-  assert.equal(status.textContent, STRINGS.ja["backup.ready"]);
+  await el("lang-zh-HK").click();
+  assert.equal(status.textContent, STRINGS["zh-HK"]["backup.ready"]);
   assert.equal(status.className, "status ok");
 });
 

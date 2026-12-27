@@ -38,7 +38,7 @@ export async function readGadgetVersion(
   port,
   {
     open = true, timeoutMs = 20000, askEveryMs = 2000, firstAskMs = 300, openTimeoutMs = 3000, openRetryMs = 100,
-    signal, onLine, onWriteTimeout, onReadError,
+    signal, onLine, onWriteTimeout, onReadError, afterFound,
   } = {},
 ) {
   if (open) {
@@ -75,6 +75,7 @@ export async function readGadgetVersion(
   let readError = null;
   let readFailed;
   const readFailure = new Promise((resolve) => { readFailed = resolve; });
+  const lineListeners = new Set();
   const reading = (async () => {
     const decoder = new TextDecoder();
     let text = "";
@@ -88,6 +89,7 @@ export async function readGadgetVersion(
         text = text.slice(nl + 1);
         onLine?.(line);
         found ??= parseVersionLine(line);
+        for (const listener of [...lineListeners]) listener(line);
       }
       if (text.length > 4096) text = text.slice(-4096);   // no newline: a stuck stream
     }
@@ -135,6 +137,38 @@ export async function readGadgetVersion(
         ask = Date.now() + askEveryMs;
       }
       await sleep(50);
+    }
+    if (found && !readError && !signal?.aborted && afterFound) {
+      const sendCommand = async (command, match, waitMs = 600) => {
+        let timer;
+        let stop;
+        let listener;
+        let write;
+        const writer = port.writable.getWriter();
+        try {
+          const hit = new Promise((resolve) => {
+            listener = (line) => {
+              const matched = match(line);
+              if (matched) resolve(matched);
+            };
+            lineListeners.add(listener);
+            timer = setTimeout(() => resolve(null), waitMs);
+            stop = () => resolve(null);
+            signal?.addEventListener("abort", stop);
+          });
+          write = writer.write(new TextEncoder().encode(`\n>${command}\n`));
+          return await Promise.race([hit, readFailure.then(() => null)]);
+        } catch {
+          return null;
+        } finally {
+          clearTimeout(timer);
+          signal?.removeEventListener("abort", stop);
+          if (listener) lineListeners.delete(listener);
+          await write?.catch(() => {});
+          writer.releaseLock();
+        }
+      };
+      await afterFound({ version: found.version, source: found.source, sendCommand });
     }
   } catch (e) {
     if (e instanceof LocalizedError) throw e;   // a stalled port: the caller says so

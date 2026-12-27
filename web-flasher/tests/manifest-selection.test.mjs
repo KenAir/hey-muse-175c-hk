@@ -69,19 +69,19 @@ for (const latest of ["second", "first"]) {
 }
 
 test("a selection that matches no board drops the last board's manifest, note and port option", async () => {
-  const select = { value: "muse-aipi" };
+  const select = { value: "muse-waveshare-s3-175c" };
   let activeManifest;
   const statuses = [];
   const { $, shown } = pageElements();
-  const { update, minimum } = makeSelection([{ board: "muse-aipi", usb: ["303a:1001"] }], select,
+  const { update, minimum } = makeSelection([{ board: "muse-waveshare-s3-175c", usb: ["303a:1001"] }], select,
     { setAttribute: (_, value) => { activeManifest = value; }, removeAttribute: () => { activeManifest = undefined; } },
     null, $,
     async () => ({ json: async () => ({ min_flash_bytes: 4 * 1024 * 1024 }) }),
     (_, text) => statuses.push(text), (key) => key,
   );
   assert.equal(await update(), true);
-  assert.equal(activeManifest, "firmware/muse-aipi/manifest.json");
-  assert.equal(shown("board-note"), t("note.muse-aipi").replace(/\*\*|`/g, ""), "the board's note is shown");
+  assert.equal(activeManifest, "firmware/muse-waveshare-s3-175c/manifest.json");
+  assert.equal(shown("board-note"), t("note.muse-waveshare-s3-175c").replace(/\*\*|`/g, ""), "the board's note is shown");
   assert.equal($("all-ports-row").hidden, false);
   select.value = "";
   assert.equal(await update(), false);
