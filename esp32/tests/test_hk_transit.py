@@ -329,7 +329,7 @@ class HkTransitStaticContractTest(unittest.TestCase):
             '"hk_transit.c"',
         ):
             self.assertIn(fname, cmake)
-        self.assertIn("REQUIRES nvs_flash cjson freertos muse lvgl", cmake)
+        self.assertIn("REQUIRES nvs_flash cjson freertos muse", cmake)
         kconfig = (COMP / "Kconfig").read_text(encoding="utf-8")
         self.assertIn("config MUSE_HK_TRANSIT", kconfig)
         self.assertIn("depends on MUSE_ENABLED", kconfig)

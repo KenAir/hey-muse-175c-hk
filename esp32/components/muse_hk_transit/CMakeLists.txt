@@ -28,6 +28,6 @@ endif()
 idf_component_register(
     SRCS ${srcs}
     INCLUDE_DIRS "include"
-    REQUIRES nvs_flash cjson freertos muse lvgl
+    REQUIRES nvs_flash cjson freertos muse
     PRIV_REQUIRES log heap esp_http_client mbedtls esp-tls esp_timer muse_hk_voice
 )
