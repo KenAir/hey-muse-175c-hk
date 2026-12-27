@@ -842,8 +842,9 @@ test("index.html keeps strict CSP and 4-step HK workshop controls", async () => 
   ]) {
     assert.ok(html.includes(`id="${id}"`), `missing #${id}`);
   }
-  assert.match(html, /<option value="minimax" selected data-i18n="voice\.ttsMinimax">/);
-  assert.match(html, /<option value="edge_cf" data-i18n="voice\.ttsEdgeCf">/);
+  assert.match(html, /<option value="edge_cf" selected data-i18n="voice\.ttsEdgeCf">/);
+  assert.match(html, /<option value="minimax" data-i18n="voice\.ttsMinimax">/);
+  assert.match(html, /id="voice-edge-url"[^>]*value="https:\/\/hey-muse-hk-tts\.aiken-5d6\.workers\.dev\/v1\/audio\/speech"/);
   assert.match(html, /<select id="voice-minimax-model">/);
   assert.match(html, /<select id="voice-minimax-voice">/);
   assert.match(html, /<select id="voice-edge-voice">/);

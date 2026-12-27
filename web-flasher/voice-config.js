@@ -51,6 +51,7 @@ export const EDGE_VOICES = Object.freeze([
   "zh-HK-WanLungNeural",
 ]);
 export const EDGE_DEFAULT_VOICE = "zh-HK-HiuGaaiNeural";
+export const EDGE_DEFAULT_URL = "https://hey-muse-hk-tts.aiken-5d6.workers.dev/v1/audio/speech";
 export const FISH_MODELS = Object.freeze(["s3-pro-free", "s3-pro", "s2-pro", "s1"]);
 export const FISH_DEFAULT_MODEL = "s3-pro";
 export const RELAY_DEFAULT_MODEL = "tts-1";
@@ -309,7 +310,7 @@ export function buildVoiceCommands(form = {}) {
       lines.push(`>voice.tts_voice=${ttsVoice}`);
     } else if (tts === "edge_cf") {
       const ttsVoice = (form.ttsVoice === undefined ? EDGE_DEFAULT_VOICE : String(form.ttsVoice)).trim() || EDGE_DEFAULT_VOICE;
-      const ttsUrl = (form.ttsUrl ?? "").trim();
+      const ttsUrl = (form.ttsUrl === undefined ? EDGE_DEFAULT_URL : String(form.ttsUrl)).trim();
       if (!validateTokenSafe(ttsVoice, HK_VOICE_MAX)) throw new LocalizedError("voice.error.voice");
       if (!validateRelayUrl(ttsUrl)) throw new LocalizedError("voice.error.url");
       if (form.clearTtsKey) lines.push(">voice.tts_key=");

@@ -27,7 +27,7 @@ import { readGadgetVersion } from "./version-read.js";
 import { DeviceSettingsSession, SETTINGS, brightnessMin, settingValue, statusRows } from "./device-settings.js";
 import {
   AZURE_DEFAULT_REGION, AZURE_REGIONS, AZURE_VOICES,
-  EDGE_DEFAULT_VOICE, EDGE_VOICES,
+  EDGE_DEFAULT_URL, EDGE_DEFAULT_VOICE, EDGE_VOICES,
   FISH_DEFAULT_MODEL, FISH_MODELS,
   MINIMAX_DEFAULT_MODEL, MINIMAX_VOICES,
   RELAY_DEFAULT_MODEL,
@@ -1233,7 +1233,7 @@ const applyVoiceStatusToForm = (status) => {
     setPresetOrCustom($("voice-minimax-voice"), $("voice-minimax-voice-custom"), status.tts_voice, MINIMAX_VOICES, MINIMAX_VOICES[0]);
   } else if (uiMode === "edge_cf") {
     ensureSelectOption($("voice-edge-voice"), status.tts_voice || EDGE_DEFAULT_VOICE);
-    if ($("voice-edge-url")) $("voice-edge-url").value = status.tts_url || "";
+    if ($("voice-edge-url")) $("voice-edge-url").value = status.tts_url || EDGE_DEFAULT_URL;
   } else if (status.tts === "fish") {
     setPresetOrCustom($("voice-fish-model"), $("voice-fish-model-custom"), status.tts_model, FISH_MODELS, FISH_DEFAULT_MODEL);
     if ($("voice-tts-fish-voice")) $("voice-tts-fish-voice").value = status.tts_voice || "";
@@ -1257,7 +1257,7 @@ const applyVoiceStatusToForm = (status) => {
   renderVoiceFields();
 };
 const readVoiceForm = () => {
-  const tts = $("voice-tts")?.value ?? "minimax";
+  const tts = $("voice-tts")?.value ?? "edge_cf";
   const form = {
     uiLang: $("voice-ui-lang")?.value ?? "zh_hk",
     stt: $("voice-stt")?.value ?? "muse",

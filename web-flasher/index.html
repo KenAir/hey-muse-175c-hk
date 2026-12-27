@@ -329,8 +329,8 @@ limitations under the License.
 
             <label class="field" for="voice-tts" data-i18n="voice.ttsLabel">廣東話發聲引擎（TTS）</label>
             <select id="voice-tts">
-              <option value="minimax" selected data-i18n="voice.ttsMinimax">MiniMax Global（推薦，極自然廣東話）</option>
-              <option value="edge_cf" data-i18n="voice.ttsEdgeCf">Cloudflare Edge TTS（免費・免信用卡・工作坊推薦）</option>
+              <option value="edge_cf" selected data-i18n="voice.ttsEdgeCf">Cloudflare Edge TTS（免費・免信用卡・工作坊推薦）</option>
+              <option value="minimax" data-i18n="voice.ttsMinimax">MiniMax Global（推薦，極自然廣東話）</option>
               <option value="azure" data-i18n="voice.ttsAzure">Azure Speech（免費 F0・每月 50 萬字）</option>
               <option value="fish" data-i18n="voice.ttsFish">Fish Audio（免費 s3-pro-free / 自訂聲模）</option>
               <option value="relay" data-i18n="voice.ttsRelay">OpenAI 相容 / 自訂中繼（進階）</option>
@@ -343,11 +343,11 @@ limitations under the License.
                 <input id="voice-tts-key" type="password" autocomplete="off" spellcheck="false">
                 <button id="voice-tts-key-toggle" class="button secondary small" type="button" data-i18n="voice.showKey">顯示</button>
               </div>
-              <p class="note" id="voice-tts-key-note" data-i18n="voice.ttsKeyNoteMinimax">支援最長 512 字元的 MiniMax Global API Key（JWT / sk-api-）；留空會保留裝置內已儲存的金鑰。</p>
+              <p class="note" id="voice-tts-key-note" data-i18n="voice.ttsKeyNoteOptional">選填密碼／API Key：若 Worker 或自訂 Relay 無設密碼可留空；留空亦會保留裝置內已儲存的金鑰。</p>
               <label class="checkbox"><input type="checkbox" id="voice-tts-key-clear"> <span data-i18n="voice.clearSavedKey">清除裝置內已儲存的金鑰</span></label>
             </div>
 
-            <div class="voice-group" id="voice-tts-minimax-fields">
+            <div class="voice-group" id="voice-tts-minimax-fields" hidden>
               <label class="field" for="voice-minimax-model" data-i18n="voice.minimaxModelLabel">MiniMax 模型</label>
               <select id="voice-minimax-model">
                 <option value="speech-2.8-turbo" data-i18n="voice.minimax.model.28turbo">speech-2.8-turbo（推薦，最新快速低延遲）</option>
@@ -371,7 +371,7 @@ limitations under the License.
               </div>
             </div>
 
-            <div class="voice-group" id="voice-tts-edge-fields" hidden>
+            <div class="voice-group" id="voice-tts-edge-fields">
               <label class="field" for="voice-edge-voice" data-i18n="voice.edgeVoiceLabel">Cloudflare Edge 廣東話聲線</label>
               <select id="voice-edge-voice">
                 <option value="zh-HK-HiuGaaiNeural" data-i18n="voice.edge.hiugaai">曉佳・活潑女聲（zh-HK-HiuGaaiNeural）</option>
@@ -379,8 +379,8 @@ limitations under the License.
                 <option value="zh-HK-WanLungNeural" data-i18n="voice.edge.wanlung">雲龍・沉穩男聲（zh-HK-WanLungNeural）</option>
               </select>
               <label class="field" for="voice-edge-url" data-i18n="voice.edgeUrlLabel">Cloudflare Worker 網址</label>
-              <input id="voice-edge-url" type="url" placeholder="https://your-worker.workers.dev/v1/audio/speech" autocomplete="off" spellcheck="false">
-              <p class="note" data-i18n="voice.edgeUrlNote">貼上部署完成的 https://&lt;worker&gt;.workers.dev/v1/audio/speech 網址。無密碼時上方 API Key 可留空。</p>
+              <input id="voice-edge-url" type="url" value="https://hey-muse-hk-tts.aiken-5d6.workers.dev/v1/audio/speech" placeholder="https://hey-muse-hk-tts.aiken-5d6.workers.dev/v1/audio/speech" autocomplete="off" spellcheck="false">
+              <p class="note" data-i18n="voice.edgeUrlNote">已預填工作坊免費廣東話中繼網址；參加者只需於上方輸入現場密碼並選擇聲線即可（亦可改成你自己的 Worker 網址）。</p>
             </div>
 
             <div class="voice-group" id="voice-tts-fish-fields" hidden>
@@ -444,7 +444,7 @@ limitations under the License.
               </div>
             </div>
 
-            <div class="voice-group" id="voice-tts-tone-row">
+            <div class="voice-group" id="voice-tts-tone-row" hidden>
               <label class="field" for="voice-tts-tone" data-i18n="voice.toneLabel">語氣風格（MiniMax / Fish Audio）</label>
               <select id="voice-tts-tone">
                 <option value="neutral" data-i18n="voice.tone.neutral">自然預設（neutral）</option>
@@ -455,7 +455,7 @@ limitations under the License.
               </select>
             </div>
 
-            <div class="voice-group" id="voice-tts-pitch-row">
+            <div class="voice-group" id="voice-tts-pitch-row" hidden>
               <label class="field" for="voice-tts-pitch" data-i18n="voice.pitchLabel">音調高低（MiniMax ±12% / Azure ±15%）</label>
               <div class="range-row">
                 <input id="voice-tts-pitch" type="range" min="-15" max="15" step="1" value="0">
