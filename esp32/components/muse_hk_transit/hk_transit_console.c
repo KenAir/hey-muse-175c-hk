@@ -76,10 +76,10 @@ static bool write_console(const char *s)
 static const char *map_err(esp_err_t err)
 {
     switch (err) {
-    case ESP_OK:              return NULL;
-    case ESP_ERR_INVALID_ARG: return "bad value";
-    case ESP_ERR_NO_MEM:      return "out of memory";
-    default:                  return "save failed";
+    case ESP_OK:              return "ok";
+    case ESP_ERR_INVALID_ARG: return "error: bad value";
+    case ESP_ERR_NO_MEM:      return "error: out of memory";
+    default:                  return "error: save failed";
     }
 }
 
@@ -153,26 +153,26 @@ bool hk_transit_console_command(const char *cmd, const char *val, const char **r
     if (!cmd || strncmp(cmd, "transit.", 8) != 0) {
         return false;
     }
-    const char *res = NULL;
+    const char *res = "ok";
 
     if (strcmp(cmd, "transit.status") == 0) {
         if (val && val[0] != '\0') {
-            res = "bad value";
+            res = "error: bad value";
         } else {
             hk_transit_cfg_t cfg;
             hk_transit_config_get(&cfg);
             char *json = status_json_alloc(&cfg);
             if (!json) {
-                res = "out of memory";
+                res = "error: out of memory";
             } else {
                 size_t cap = strlen(json) + 12;
                 char *line = (char *)hk_alloc(cap);
                 if (!line) {
-                    res = "out of memory";
+                    res = "error: out of memory";
                 } else {
                     snprintf(line, cap, "@transit %s\n", json);
                     if (!write_console(line)) {
-                        res = "console write failed";
+                        res = "error: console write failed";
                     }
                     hk_free(line);
                 }
@@ -181,32 +181,32 @@ bool hk_transit_console_command(const char *cmd, const char *val, const char **r
         }
     } else if (strcmp(cmd, "transit.profile") == 0) {
         if (!val || (strcmp(val, "0") != 0 && strcmp(val, "1") != 0)) {
-            res = "bad value";
+            res = "error: bad value";
         } else {
             res = map_err(hk_transit_config_set_profile((uint8_t)(val[0] - '0')));
         }
     } else if (strcmp(cmd, "transit.slot") == 0) {
         /* Format: "<idx>|<op>|<route>|<dir>|<svc>|<stop_id>|<dest_code>|<stop_name>|<dest_name>" */
         if (!val || val[0] < '0' || val[0] > '7' || val[1] != '|') {
-            res = "bad value";
+            res = "error: bad value";
         } else {
             uint8_t idx = (uint8_t)(val[0] - '0');
             hk_transit_slot_t parsed;
             if (!hk_transit_slot_parse(val + 2, &parsed)) {
-                res = "bad value";
+                res = "error: bad value";
             } else {
                 res = map_err(hk_transit_config_set_slot(idx, &parsed));
             }
         }
     } else if (strcmp(cmd, "transit.reset") == 0) {
         if (val && val[0] != '\0') {
-            res = "bad value";
+            res = "error: bad value";
         } else {
             res = map_err(hk_transit_config_reset_defaults());
         }
     } else if (strcmp(cmd, "transit.refresh") == 0) {
         if (val && val[0] != '\0') {
-            res = "bad value";
+            res = "error: bad value";
         } else if (s_ops.on_refresh) {
             s_ops.on_refresh();
         }
@@ -221,18 +221,18 @@ bool hk_transit_console_command(const char *cmd, const char *val, const char **r
             }
         }
         if (!ok_arg) {
-            res = "bad value";
+            res = "error: bad value";
         } else if (!s_ops.on_speak || !s_ops.on_speak(slot_idx)) {
-            res = "busy or not ready";
+            res = "error: busy or not ready";
         }
     } else if (strcmp(cmd, "transit.goto") == 0) {
         if (val && val[0] != '\0') {
-            res = "bad value";
+            res = "error: bad value";
         } else if (s_ops.on_goto_screen) {
             s_ops.on_goto_screen();
         }
     } else {
-        res = "unknown transit command";
+        res = "error: unknown transit command";
     }
 
     if (res_out) {

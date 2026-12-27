@@ -136,16 +136,20 @@ test("TransitConfigSession performs mocked Web Serial read, write, and speak", a
       const line = decoder.decode(chunk).trim();
       sent.push(line);
       if (line === ">transit.status") {
-        controller.enqueue(encoder.encode(`@transit ${JSON.stringify(state)}\ncmd transit.status: ok\n`));
+        controller.enqueue(encoder.encode(`@transit ${JSON.stringify(state)}\nI (1000) muse_ble: cmd transit.status= -> ok\n`));
       } else if (line.startsWith(">transit.profile=")) {
-        state.profile = Number(line.split("=")[1]);
-        controller.enqueue(encoder.encode("cmd transit.profile: ok\n"));
+        const val = line.split("=")[1];
+        state.profile = Number(val);
+        controller.enqueue(encoder.encode(`I (1001) muse_ble: cmd transit.profile=${val} -> ok\n`));
       } else if (line.startsWith(">transit.slot=")) {
-        controller.enqueue(encoder.encode("cmd transit.slot: ok\n"));
+        const val = line.slice(">transit.slot=".length);
+        controller.enqueue(encoder.encode(`I (1002) muse_ble: cmd transit.slot=${val} -> ok\n`));
       } else if (line === ">transit.goto") {
-        controller.enqueue(encoder.encode("cmd transit.goto: ok\n"));
+        controller.enqueue(encoder.encode("I (1003) muse_ble: cmd transit.goto= -> ok\n"));
       } else if (line.startsWith(">transit.speak")) {
-        controller.enqueue(encoder.encode("cmd transit.speak: ok\n"));
+        const eq = line.indexOf("=");
+        const val = eq >= 0 ? line.slice(eq + 1) : "";
+        controller.enqueue(encoder.encode(`I (1004) muse_ble: cmd transit.speak=${val} -> ok\n`));
       }
     },
   });

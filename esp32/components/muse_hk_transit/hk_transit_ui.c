@@ -599,17 +599,18 @@ static void render_editor_step(void)
         static const char *const NUM_KEYS[4][4] = {
             {"1", "2", "3", "A"},
             {"4", "5", "6", "X"},
-            {"7", "8", "9", "M"},
+            {"7", "8", "9", "P"},
             {"MODE", "0", "DEL", "OK"},
         };
-        static const char *const ALPHA_KEYS[4][4] = {
-            {"B", "C", "D", "E"},
-            {"F", "H", "K", "N"},
-            {"P", "R", "S", "W"},
-            {"MODE", "T", "DEL", "OK"},
+        static const char *const ALPHA_KEYS[4][5] = {
+            {"B", "C", "D", "E", "F"},
+            {"G", "H", "K", "M", "N"},
+            {"R", "S", "T", "W", "DEL"},
+            {"MODE", "A", "P", "X", "OK"},
         };
 
-        const char *const (*grid)[4] = s_ed_bus_alpha_mode ? ALPHA_KEYS : NUM_KEYS;
+        int cols = s_ed_bus_alpha_mode ? 5 : 4;
+        int key_w = s_ed_bus_alpha_mode ? 54 : 68;
         for (int r = 0; r < 4; r++) {
             lv_obj_t *row = lv_obj_create(s_ed_body);
             lv_obj_set_size(row, 304, 46);
@@ -621,8 +622,8 @@ static void render_editor_step(void)
             lv_obj_set_style_pad_column(row, 6, 0);
             lv_obj_remove_flag(row, LV_OBJ_FLAG_SCROLLABLE);
 
-            for (int c = 0; c < 4; c++) {
-                const char *code = grid[r][c];
+            for (int c = 0; c < cols; c++) {
+                const char *code = s_ed_bus_alpha_mode ? ALPHA_KEYS[r][c] : NUM_KEYS[r][c];
                 const char *disp = code;
                 uint32_t bg = COL_BTN;
                 if (strcmp(code, "MODE") == 0) {
@@ -635,7 +636,7 @@ static void render_editor_step(void)
                     disp = LV_SYMBOL_OK;
                     bg = COL_ACCENT;
                 }
-                make_pill_btn(row, 68, 42, bg, disp, ui_font16(), on_ed_bus_key, (void *)code);
+                make_pill_btn(row, key_w, 42, bg, disp, ui_font16(), on_ed_bus_key, (void *)code);
             }
         }
     } else if (s_ed_step == ED_BUS_DIR) {

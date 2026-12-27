@@ -268,7 +268,7 @@ static void test_config_and_console(void)
 
     /* transit.status must emit full >256-byte @transit JSON line. */
     assert(hk_transit_console_command("transit.status", NULL, &res));
-    assert(res == NULL && s_write_calls == 1);
+    assert(res != NULL && strcmp(res, "ok") == 0 && s_write_calls == 1);
     assert(strncmp(s_captured, "@transit ", 9) == 0);
     assert(strlen(s_captured) > 300);
     cJSON *j = cJSON_Parse(s_captured + 9);
@@ -278,14 +278,14 @@ static void test_config_and_console(void)
     cJSON_Delete(j);
 
     /* Update profile & slot, persist across re-init. */
-    assert(hk_transit_console_command("transit.profile", "1", &res) && res == NULL);
-    assert(hk_transit_console_command("transit.slot", "2|kmb|268X|O|1|ABCDEF0123456789||朗豪坊|洪水橋", &res) && res == NULL);
-    assert(hk_transit_console_command("transit.slot", "3|empty", &res) && res == NULL);
+    assert(hk_transit_console_command("transit.profile", "1", &res) && strcmp(res, "ok") == 0);
+    assert(hk_transit_console_command("transit.slot", "2|kmb|268X|O|1|ABCDEF0123456789||朗豪坊|洪水橋", &res) && strcmp(res, "ok") == 0);
+    assert(hk_transit_console_command("transit.slot", "3|empty", &res) && strcmp(res, "ok") == 0);
 
     /* Reject malformed inputs. */
-    assert(hk_transit_console_command("transit.profile", "2", &res) && res != NULL);
-    assert(hk_transit_console_command("transit.slot", "9|kmb|1A|O|1|123||a|b", &res) && res != NULL);
-    assert(hk_transit_console_command("transit.slot", "0|mtr|KTL|O||MOK||旺角|調景嶺", &res) && res != NULL);
+    assert(hk_transit_console_command("transit.profile", "2", &res) && strncmp(res, "error:", 6) == 0);
+    assert(hk_transit_console_command("transit.slot", "9|kmb|1A|O|1|123||a|b", &res) && strncmp(res, "error:", 6) == 0);
+    assert(hk_transit_console_command("transit.slot", "0|mtr|KTL|O||MOK||旺角|調景嶺", &res) && strncmp(res, "error:", 6) == 0);
 
     /* Re-init from fake NVS and verify persistence. */
     hk_transit_config_host_reset();
@@ -296,11 +296,11 @@ static void test_config_and_console(void)
     assert(hk_transit_config_get_slot(3, &s) && s.op == HK_OP_EMPTY);
 
     /* Action commands. */
-    assert(hk_transit_console_command("transit.refresh", NULL, &res) && res == NULL && s_refresh_calls == 1);
-    assert(hk_transit_console_command("transit.speak", NULL, &res) && res == NULL && s_speak_last_slot == -1);
-    assert(hk_transit_console_command("transit.speak", "5", &res) && res == NULL && s_speak_last_slot == 5);
-    assert(hk_transit_console_command("transit.goto", NULL, &res) && res == NULL && s_goto_calls == 1);
-    assert(hk_transit_console_command("transit.reset", NULL, &res) && res == NULL);
+    assert(hk_transit_console_command("transit.refresh", NULL, &res) && strcmp(res, "ok") == 0 && s_refresh_calls == 1);
+    assert(hk_transit_console_command("transit.speak", NULL, &res) && strcmp(res, "ok") == 0 && s_speak_last_slot == -1);
+    assert(hk_transit_console_command("transit.speak", "5", &res) && strcmp(res, "ok") == 0 && s_speak_last_slot == 5);
+    assert(hk_transit_console_command("transit.goto", NULL, &res) && strcmp(res, "ok") == 0 && s_goto_calls == 1);
+    assert(hk_transit_console_command("transit.reset", NULL, &res) && strcmp(res, "ok") == 0);
     assert(hk_transit_config_get_profile() == 0);
 }
 
@@ -355,6 +355,10 @@ class HkTransitStaticContractTest(unittest.TestCase):
         self.assertIn("fwrite(", console_c)
         self.assertIn("fflush(stdout)", console_c)
         self.assertNotIn("muse_console_write(", console_c)
+        net_c = (COMP / "hk_transit_net.c").read_text(encoding="utf-8")
+        self.assertIn("HKPOST_ROOT_CA3_PEM", net_c)
+        ca_h = (COMP / "hk_transit_ca.h").read_text(encoding="utf-8")
+        self.assertIn("BEGIN CERTIFICATE", ca_h)
 
 
 class HkTransitHostCUnitTest(unittest.TestCase):

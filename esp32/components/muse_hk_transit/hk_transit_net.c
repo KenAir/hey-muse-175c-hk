@@ -16,6 +16,7 @@
 
 #include "hk_transit_net.h"
 #include "hk_transit.h"
+#include "hk_transit_ca.h"
 #include "hk_transit_config.h"
 #include "hk_transit_parse.h"
 
@@ -140,7 +141,8 @@ static int http_get_into(esp_http_client_handle_t existing,
             esp_http_client_config_t hcfg = {
                 .url = url,
                 .timeout_ms = NET_HTTP_TIMEOUT_MS,
-                .crt_bundle_attach = esp_crt_bundle_attach,
+                .cert_pem = (attempt == 0) ? HKPOST_ROOT_CA3_PEM : NULL,
+                .crt_bundle_attach = (attempt == 0) ? NULL : esp_crt_bundle_attach,
                 .buffer_size = 2048,
                 .buffer_size_tx = 512,
                 .keep_alive_enable = false,
@@ -400,19 +402,22 @@ static void run_lookup_dirs(const net_job_t *job)
         memset(&d_o, 0, sizeof(d_o));
         memset(&d_i, 0, sizeof(d_i));
 
-        snprintf(url, sizeof(url),
-                 "https://data.etabus.gov.hk/v1/transport/kmb/route/%s/outbound/1",
-                 job->route);
-        if (http_get_into(NULL, url, s_http_buf, NET_BODY_CAP) == 200 &&
-            hk_transit_parse_kmb_route_dir(s_http_buf, &d_o)) {
-            res.dirs[res.dir_count++] = d_o;
-        }
-        snprintf(url, sizeof(url),
-                 "https://data.etabus.gov.hk/v1/transport/kmb/route/%s/inbound/1",
-                 job->route);
-        if (http_get_into(NULL, url, s_http_buf, NET_BODY_CAP) == 200 &&
-            hk_transit_parse_kmb_route_dir(s_http_buf, &d_i)) {
-            res.dirs[res.dir_count++] = d_i;
+        static const char *const KMB_SVCS[] = {"1", "2"};
+        for (size_t si = 0; si < 2 && res.dir_count == 0; si++) {
+            snprintf(url, sizeof(url),
+                     "https://data.etabus.gov.hk/v1/transport/kmb/route/%s/outbound/%s",
+                     job->route, KMB_SVCS[si]);
+            if (http_get_into(NULL, url, s_http_buf, NET_BODY_CAP) == 200 &&
+                hk_transit_parse_kmb_route_dir(s_http_buf, &d_o)) {
+                res.dirs[res.dir_count++] = d_o;
+            }
+            snprintf(url, sizeof(url),
+                     "https://data.etabus.gov.hk/v1/transport/kmb/route/%s/inbound/%s",
+                     job->route, KMB_SVCS[si]);
+            if (http_get_into(NULL, url, s_http_buf, NET_BODY_CAP) == 200 &&
+                hk_transit_parse_kmb_route_dir(s_http_buf, &d_i)) {
+                res.dirs[res.dir_count++] = d_i;
+            }
         }
         if (res.dir_count > 0) {
             res.ok = true;
@@ -515,7 +520,7 @@ static void run_lookup_stops(const net_job_t *job)
     esp_http_client_config_t hcfg = {
         .url = first_url,
         .timeout_ms = NET_HTTP_TIMEOUT_MS,
-        .crt_bundle_attach = esp_crt_bundle_attach,
+        .cert_pem = HKPOST_ROOT_CA3_PEM,
         .buffer_size = 2048,
         .buffer_size_tx = 512,
         .keep_alive_enable = true,

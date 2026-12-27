@@ -32,9 +32,23 @@ const EARTH_RADIUS_M = 6371000;
 const utf8Bytes = (s) => new TextEncoder().encode(String(s ?? "")).length;
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 const isBootLine = (line) => BOOT_BANNER.test(line);
-const isReadyLine = (line) => line.includes("muse: ready:");
+const isReadyLine = (line) => line.includes("muse: ready:") || line.includes("link.heartbeat:");
 const isDeviceReplyLine = (line) =>
-  line.includes("@transit ") || line.includes("cmd ");
+  line.includes("@transit ") || line.includes("muse_ble: cmd ") || line.includes("cmd transit.");
+
+// Matches muse_ble.c report(): "cmd <name>=<val> -> <result>" (or "cmd <name> -> <result>").
+export function parseTransitCommandReply(line, cmdName, val = "") {
+  const clean = String(line ?? "").replace(ESCAPES, "").replace(/\r$/, "");
+  const prefixes = [`cmd ${cmdName}=${val} -> `, `cmd ${cmdName} -> `];
+  for (const prefix of prefixes) {
+    const at = clean.indexOf(prefix);
+    if (at < 0) continue;
+    const result = clean.slice(at + prefix.length).trim();
+    if (result === "ok" || result === "(null)") return { ok: true };
+    return { ok: false, error: result };
+  }
+  return null;
+}
 
 export function defaultTransitConfig() {
   return {
@@ -513,16 +527,16 @@ export class TransitConfigSession {
   }
 
   async _sendCmd(cmdName, wireLine, expectPrefix = null) {
-    const cmdNeedle = `cmd ${cmdName}:`;
-    const pCmd = this._waitFor((line) => line.includes(cmdNeedle));
+    const eq = wireLine.indexOf("=");
+    const val = eq >= 0 ? wireLine.slice(eq + 1) : "";
+    const pCmd = this._waitFor((line) => parseTransitCommandReply(line, cmdName, val) !== null);
     const pData = expectPrefix ? this._waitFor((line) => line.includes(expectPrefix)) : null;
     this.onLog(`TX: ${wireLine}`);
     await this._sendRaw(wireLine);
     const [cmdLine, dataLine] = await Promise.all([pCmd, pData]);
-    const at = cmdLine.indexOf(cmdNeedle);
-    const tail = cmdLine.slice(at + cmdNeedle.length).trim();
-    if (!tail.startsWith("ok")) {
-      throw new LocalizedError("transit.error.rejected", { cmd: cmdName, detail: tail });
+    const parsed = parseTransitCommandReply(cmdLine, cmdName, val);
+    if (!parsed?.ok) {
+      throw new LocalizedError("transit.error.rejected", { cmd: cmdName, detail: parsed?.error || "error" });
     }
     return dataLine;
   }
