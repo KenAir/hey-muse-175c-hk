@@ -162,49 +162,51 @@ static cJSON *parse_json(const char *s)
 
 static void test_builders(void)
 {
-    char *fish_no_voice = hk_tts_build_fish_body("你好", "");
-    assert(fish_no_voice != NULL);
-    cJSON *f1 = parse_json(fish_no_voice);
-    assert_json_str(f1, "text", "你好");
-    assert_json_str(f1, "format", "mp3");
-    assert_json_str(f1, "latency", "low");
-    assert_json_num(f1, "mp3_bitrate", 64.0);
-    assert(fabs(cJSON_GetObjectItem(f1, "temperature")->valuedouble - 0.7) < 1e-6);
-    const cJSON *p1 = cJSON_GetObjectItem(f1, "prosody");
-    assert(cJSON_IsObject(p1));
-    assert(fabs(cJSON_GetObjectItem(p1, "speed")->valuedouble - 1.0) < 1e-6);
-    assert(cJSON_GetObjectItem(f1, "reference_id") == NULL);
-    cJSON_Delete(f1);
-    cJSON_free(fish_no_voice);
+    char *gm_def = hk_tts_build_gemini_body("你好", "");
+    assert(gm_def != NULL);
+    cJSON *g1 = parse_json(gm_def);
+    const cJSON *contents = cJSON_GetObjectItem(g1, "contents");
+    assert(cJSON_IsArray(contents) && contents->child != NULL);
+    const cJSON *parts = cJSON_GetObjectItem(contents->child, "parts");
+    assert(cJSON_IsArray(parts) && parts->child != NULL);
+    const char *ptxt = cJSON_GetStringValue(cJSON_GetObjectItem(parts->child, "text"));
+    assert(ptxt != NULL && strstr(ptxt, "廣東話") != NULL && strstr(ptxt, "你好") != NULL);
+    const cJSON *gen = cJSON_GetObjectItem(g1, "generationConfig");
+    assert(cJSON_IsObject(gen));
+    const cJSON *mods = cJSON_GetObjectItem(gen, "responseModalities");
+    assert(cJSON_IsArray(mods) && mods->child && strcmp(mods->child->valuestring, "AUDIO") == 0);
+    const cJSON *prebuilt = cJSON_GetObjectItem(
+        cJSON_GetObjectItem(cJSON_GetObjectItem(gen, "speechConfig"), "voiceConfig"),
+        "prebuiltVoiceConfig");
+    assert_json_str(prebuilt, "voiceName", HK_GEMINI_TTS_DEFAULT_VOICE);
+    cJSON_Delete(g1);
+    cJSON_free(gm_def);
 
-    char *fish_ex = hk_tts_build_fish_body_ex("今日好開心", "v99", 115, "cheerful");
-    assert(fish_ex != NULL);
-    cJSON *fx = parse_json(fish_ex);
-    assert_json_str(fx, "text", "[cheerful] 今日好開心");
-    assert_json_str(fx, "reference_id", "v99");
-    assert_json_str(fx, "latency", "low");
-    assert(fabs(cJSON_GetObjectItem(fx, "temperature")->valuedouble - 0.85) < 1e-6);
-    assert(fabs(cJSON_GetObjectItem(cJSON_GetObjectItem(fx, "prosody"), "speed")->valuedouble - 1.15) < 1e-6);
-    cJSON_Delete(fx);
-    cJSON_free(fish_ex);
+    char *gm_ex = hk_tts_build_gemini_body_ex("今日好開心", "Zephyr", 120, "cheerful");
+    assert(gm_ex != NULL);
+    cJSON *g2 = parse_json(gm_ex);
+    const char *ptxt2 = cJSON_GetStringValue(cJSON_GetObjectItem(
+        cJSON_GetObjectItem(cJSON_GetObjectItem(g2, "contents")->child, "parts")->child, "text"));
+    assert(ptxt2 != NULL && strstr(ptxt2, "開心活潑") != NULL && strstr(ptxt2, "語速稍快") != NULL);
+    const cJSON *prebuilt2 = cJSON_GetObjectItem(
+        cJSON_GetObjectItem(cJSON_GetObjectItem(cJSON_GetObjectItem(g2, "generationConfig"), "speechConfig"), "voiceConfig"),
+        "prebuiltVoiceConfig");
+    assert_json_str(prebuilt2, "voiceName", "Zephyr");
+    cJSON_Delete(g2);
+    cJSON_free(gm_ex);
 
-    char *fish_whisper = hk_tts_build_fish_body_ex("細聲啲", "", 85, "whisper");
-    assert(fish_whisper != NULL);
-    cJSON *fw = parse_json(fish_whisper);
-    assert_json_str(fw, "text", "[whispering] 細聲啲");
-    assert(fabs(cJSON_GetObjectItem(fw, "temperature")->valuedouble - 0.6) < 1e-6);
-    assert(fabs(cJSON_GetObjectItem(cJSON_GetObjectItem(fw, "prosody"), "speed")->valuedouble - 0.85) < 1e-6);
-    cJSON_Delete(fw);
-    cJSON_free(fish_whisper);
+    /* Invalid voice name safely falls back to default voice. */
+    char *gm_badv = hk_tts_build_gemini_body_ex("細聲啲", "bad voice!", 80, "whisper");
+    assert(gm_badv != NULL);
+    cJSON *g3 = parse_json(gm_badv);
+    const cJSON *prebuilt3 = cJSON_GetObjectItem(
+        cJSON_GetObjectItem(cJSON_GetObjectItem(cJSON_GetObjectItem(g3, "generationConfig"), "speechConfig"), "voiceConfig"),
+        "prebuiltVoiceConfig");
+    assert_json_str(prebuilt3, "voiceName", HK_GEMINI_TTS_DEFAULT_VOICE);
+    cJSON_Delete(g3);
+    cJSON_free(gm_badv);
 
-    char *fish_voice = hk_tts_build_fish_body("食咗飯未", "abc123voice");
-    assert(fish_voice != NULL);
-    cJSON *f2 = parse_json(fish_voice);
-    assert_json_str(f2, "reference_id", "abc123voice");
-    cJSON_Delete(f2);
-    cJSON_free(fish_voice);
-
-    assert(hk_tts_build_fish_body("", "v") == NULL);
+    assert(hk_tts_build_gemini_body("", "Aoede") == NULL);
 
     char ssml[512];
     size_t sn = hk_tts_build_azure_ssml("<script>&\"'ok", HK_AZURE_VOICE_FEMALE, ssml, sizeof(ssml));
@@ -372,8 +374,8 @@ static void test_router_state_machine(void)
     assert(p->start("你好") == false);
     assert(p->state() == MUSE_TTS_IDLE);
 
-    /* Fish without key declines. */
-    assert(hk_voice_config_set_tts_mode(HK_TTS_FISH) == 0);
+    /* Gemini without key declines. */
+    assert(hk_voice_config_set_tts_mode(HK_TTS_GEMINI) == 0);
     assert(hk_voice_config_set_tts_key("") == 0);
     assert(p->start("你好") == false);
 
@@ -386,9 +388,9 @@ static void test_router_state_machine(void)
     assert(hk_voice_config_set_tts_url("") == 0);
     assert(p->start("你好") == false);
 
-    /* Configure valid Fish provider. */
-    assert(hk_voice_config_set_tts_mode(HK_TTS_FISH) == 0);
-    assert(hk_voice_config_set_tts_key("sk-test-dummy-0001") == 0);
+    /* Configure valid Gemini provider. */
+    assert(hk_voice_config_set_tts_mode(HK_TTS_GEMINI) == 0);
+    assert(hk_voice_config_set_tts_key("AIza-test-dummy-0001") == 0);
     assert(hk_voice_config_set_ui_zh_hk(true) == 0);
 
     /* Markdown/URL-only text declines cleanly. */
@@ -640,12 +642,78 @@ static void test_minimax_sse(void)
     assert(guarded[2] == 0x55 && guarded[3] == 0x55);
 }
 
+static void test_gemini_audio_and_wav_strip(void)
+{
+    /* Gemini streaming JSON base64 -> raw PCM bytes (whole + byte-by-byte). */
+    static const char gm_json[] =
+        "{\"candidates\":[{\"content\":{\"parts\":[{\"inlineData\":{\"mimeType\":\"audio/L16;codec=pcm;rate=24000\","
+        "\"data\":\"AAECAwQFZg==\"}}]}}]}";
+    static const uint8_t exp_pcm[] = {0x00, 0x01, 0x02, 0x03, 0x04, 0x05, 'f'};
+
+    hk_gemini_audio_t st;
+    uint8_t out[64];
+    hk_tts_gemini_audio_init(&st);
+    size_t n = hk_tts_gemini_audio_feed(&st, (const uint8_t *)gm_json, strlen(gm_json), out, sizeof(out));
+    assert(n == sizeof(exp_pcm));
+    assert(memcmp(out, exp_pcm, sizeof(exp_pcm)) == 0);
+    assert(st.api_error == false);
+
+    hk_tts_gemini_audio_init(&st);
+    size_t total = 0;
+    for (size_t i = 0; i < strlen(gm_json); i++) {
+        uint8_t tmp[4];
+        size_t w = hk_tts_gemini_audio_feed(&st, (const uint8_t *)(gm_json + i), 1, tmp, sizeof(tmp));
+        if (w > 0) {
+            memcpy(out + total, tmp, w);
+            total += w;
+        }
+    }
+    assert(total == sizeof(exp_pcm));
+    assert(memcmp(out, exp_pcm, sizeof(exp_pcm)) == 0);
+    assert(st.api_error == false);
+
+    static const char gm_err[] = "{\"error\":{\"code\":403,\"message\":\"API key invalid\"}}";
+    hk_tts_gemini_audio_init(&st);
+    assert(hk_tts_gemini_audio_feed(&st, (const uint8_t *)gm_err, strlen(gm_err), out, sizeof(out)) == 0);
+    assert(st.api_error == true);
+
+    /* Streaming WAV header + WAV stripper (byte-by-byte) + MP3 passthrough. */
+    uint8_t wav_stream[50];
+    hk_tts_write_stream_wav_header(wav_stream, 24000U, 1U);
+    assert(memcmp(wav_stream, "RIFF", 4) == 0 && memcmp(wav_stream + 8, "WAVE", 4) == 0);
+    wav_stream[44] = 0x11;
+    wav_stream[45] = 0x22;
+    wav_stream[46] = 0x33;
+    wav_stream[47] = 0x44;
+    wav_stream[48] = 0x55;
+    wav_stream[49] = 0x66;
+
+    hk_wav_strip_t ws;
+    hk_tts_wav_strip_init(&ws);
+    total = 0;
+    for (size_t i = 0; i < sizeof(wav_stream); i++) {
+        uint8_t tmp[16];
+        size_t w = hk_tts_wav_strip_feed(&ws, wav_stream + i, 1, tmp, sizeof(tmp));
+        if (w > 0) {
+            memcpy(out + total, tmp, w);
+            total += w;
+        }
+    }
+    assert(total == 6 && out[0] == 0x11 && out[5] == 0x66);
+
+    const uint8_t mp3_bytes[6] = {0xFF, 0xFB, 0x90, 0x00, 0xAA, 0xBB};
+    hk_tts_wav_strip_init(&ws);
+    n = hk_tts_wav_strip_feed(&ws, mp3_bytes, sizeof(mp3_bytes), out, sizeof(out));
+    assert(n == sizeof(mp3_bytes) && memcmp(out, mp3_bytes, sizeof(mp3_bytes)) == 0);
+}
+
 int main(void)
 {
     test_sanitize();
     test_sentence_split_and_id3();
     test_builders();
     test_minimax_sse();
+    test_gemini_audio_and_wav_strip();
     test_ring();
     test_router_state_machine();
     puts("OK");

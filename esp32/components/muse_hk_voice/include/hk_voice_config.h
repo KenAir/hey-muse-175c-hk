@@ -42,11 +42,12 @@ extern "C" {
 typedef enum {
     HK_STT_MUSE = 0,
     HK_STT_GEMINI = 1,
+    HK_STT_LOCAL = 2,
 } hk_stt_mode_t;
 
 typedef enum {
     HK_TTS_OFF = 0,
-    HK_TTS_FISH = 1,
+    HK_TTS_GEMINI = 1,
     HK_TTS_AZURE = 2,
     HK_TTS_RELAY = 3,
     HK_TTS_MINIMAX = 4,
@@ -57,6 +58,7 @@ typedef struct {
     hk_stt_mode_t stt_mode;
     char stt_key[HK_KEY_MAX + 1];
     char stt_model[HK_MODEL_MAX + 1];
+    char stt_url[HK_URL_MAX + 1];
     hk_tts_mode_t tts_mode;
     char tts_key[HK_KEY_MAX + 1];
     char tts_model[HK_MODEL_MAX + 1];
@@ -92,6 +94,7 @@ esp_err_t hk_voice_config_set_ui_zh_hk(bool zh_hk);
 esp_err_t hk_voice_config_set_stt_mode(hk_stt_mode_t mode);
 esp_err_t hk_voice_config_set_stt_key(const char *key);
 esp_err_t hk_voice_config_set_stt_model(const char *model);
+esp_err_t hk_voice_config_set_stt_url(const char *url);
 esp_err_t hk_voice_config_set_tts_mode(hk_tts_mode_t mode);
 esp_err_t hk_voice_config_set_tts_key(const char *key);
 esp_err_t hk_voice_config_set_tts_model(const char *model);

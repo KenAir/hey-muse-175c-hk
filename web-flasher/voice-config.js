@@ -25,11 +25,18 @@ export const HK_VOICE_MAX = 96;
 export const HK_REGION_MAX = 24;
 export const HK_URL_MAX = 192;
 
-export const STT_MODES = Object.freeze(["muse", "gemini"]);
-export const TTS_MODES = Object.freeze(["minimax", "fish", "azure", "relay", "off"]);
-export const UI_TTS_MODES = Object.freeze(["minimax", "edge_cf", "azure", "fish", "relay", "off"]);
+export const STT_MODES = Object.freeze(["muse", "gemini", "local"]);
+export const TTS_MODES = Object.freeze(["minimax", "gemini", "azure", "relay", "off"]);
+export const UI_TTS_MODES = Object.freeze(["minimax", "edge_cf", "gemini", "azure", "local_ai", "relay", "off"]);
 export const UI_LANGS = Object.freeze(["zh_hk", "en"]);
 export const STT_MODELS = Object.freeze(["gemini-2.5-flash-lite", "gemini-2.5-flash"]);
+export const LOCAL_STT_DEFAULT_MODEL = "whisper-1";
+export const LOCAL_STT_PRESETS = Object.freeze({
+  strata: Object.freeze({ url: "http://192.168.1.100:8080/v1/chat/completions", model: "qwen3.8-flash-next-iq3_s" }),
+  lmstudio: Object.freeze({ url: "http://192.168.1.100:1234/v1/chat/completions", model: "local-model" }),
+  ollama: Object.freeze({ url: "http://192.168.1.100:11434/v1/chat/completions", model: "gemma3n" }),
+  whisper: Object.freeze({ url: "http://192.168.1.100:8000/v1/audio/transcriptions", model: "whisper-1" }),
+});
 export const MINIMAX_MODELS = Object.freeze([
   "speech-2.8-turbo",
   "speech-2.6-turbo",
@@ -52,8 +59,28 @@ export const EDGE_VOICES = Object.freeze([
 ]);
 export const EDGE_DEFAULT_VOICE = "zh-HK-HiuGaaiNeural";
 export const EDGE_DEFAULT_URL = "https://hey-muse-hk-tts.aiken-5d6.workers.dev/v1/audio/speech";
-export const FISH_MODELS = Object.freeze(["s3-pro-free", "s3-pro", "s2-pro", "s1"]);
-export const FISH_DEFAULT_MODEL = "s3-pro";
+export const GEMINI_TTS_MODELS = Object.freeze([
+  "gemini-2.5-flash-preview-tts",
+  "gemini-2.5-pro-preview-tts",
+]);
+export const GEMINI_TTS_DEFAULT_MODEL = "gemini-2.5-flash-preview-tts";
+export const GEMINI_TTS_VOICES = Object.freeze([
+  "Aoede",
+  "Zephyr",
+  "Kore",
+  "Leda",
+  "Puck",
+  "Charon",
+  "Fenrir",
+  "Orus",
+]);
+export const GEMINI_TTS_DEFAULT_VOICE = "Aoede";
+export const LOCAL_TTS_PRESETS = Object.freeze({
+  strata: Object.freeze({ url: "http://192.168.1.100:8080/v1/audio/speech", model: "tts-1", voice: "zh-HK-HiuGaaiNeural" }),
+  lmstudio: Object.freeze({ url: "http://192.168.1.100:1234/v1/audio/speech", model: "tts-1", voice: "alloy" }),
+  ollama: Object.freeze({ url: "http://192.168.1.100:11434/v1/audio/speech", model: "tts-1", voice: "alloy" }),
+  kokoro: Object.freeze({ url: "http://192.168.1.100:8880/v1/audio/speech", model: "kokoro", voice: "zf_xiaoxiao" }),
+});
 export const RELAY_DEFAULT_MODEL = "tts-1";
 export const AZURE_REGIONS = Object.freeze(["eastasia", "southeastasia", "eastus", "japaneast"]);
 export const AZURE_DEFAULT_REGION = "eastasia";
@@ -146,16 +173,19 @@ export function formatTtsPitch(pitch) {
 
 export function detectUiTtsMode(status) {
   if (!status || !status.tts) return "off";
-  if (
-    status.tts === "relay" &&
-    (EDGE_VOICES.includes(status.tts_voice) || /workers\.dev/i.test(status.tts_url || ""))
-  ) {
-    return "edge_cf";
+  if (status.tts === "relay") {
+    const url = status.tts_url || "";
+    if (/^http:\/\//i.test(url)) {
+      return "local_ai";
+    }
+    if (EDGE_VOICES.includes(status.tts_voice) || /workers\.dev/i.test(url)) {
+      return "edge_cf";
+    }
   }
   return status.tts;
 }
 
-const KEY_REQUIRED_TTS_MODES = new Set(["minimax", "fish", "azure"]);
+const KEY_REQUIRED_TTS_MODES = new Set(["minimax", "gemini", "azure"]);
 
 export const isTtsKeyMissing = (status) =>
   Boolean(status && KEY_REQUIRED_TTS_MODES.has(status.tts) && !status.tts_key_set);
@@ -259,6 +289,7 @@ export function parseVoiceStatus(line) {
     stt: parsed.stt,
     stt_key_set: parsed.stt_key_set,
     stt_model: typeof parsed.stt_model === "string" && parsed.stt_model ? parsed.stt_model : STT_MODELS[0],
+    stt_url: typeof parsed.stt_url === "string" ? parsed.stt_url : "",
     tts: parsed.tts,
     tts_key_set: parsed.tts_key_set,
     tts_model: typeof parsed.tts_model === "string" ? parsed.tts_model : "",
@@ -276,8 +307,10 @@ export function buildVoiceCommands(form = {}) {
   const uiLang = form.uiLang ?? "zh_hk";
   const stt = form.stt ?? "muse";
   const sttKey = form.clearSttKey ? "" : (form.sttKey ?? "").trim();
-  const sttModel = (form.sttModel === undefined ? STT_MODELS[0] : String(form.sttModel)).trim();
-  const tts = form.tts ?? "fish";
+  const defaultSttModel = stt === "local" ? LOCAL_STT_DEFAULT_MODEL : STT_MODELS[0];
+  const sttModel = (form.sttModel === undefined ? defaultSttModel : String(form.sttModel)).trim();
+  const sttUrl = (form.sttUrl ?? "").trim();
+  const tts = form.tts ?? "gemini";
   const hint = form.hint === undefined ? true : Boolean(form.hint);
 
   if (!UI_LANGS.includes(uiLang)) throw new LocalizedError("voice.error.badValue");
@@ -285,12 +318,18 @@ export function buildVoiceCommands(form = {}) {
   if (!UI_TTS_MODES.includes(tts)) throw new LocalizedError("voice.error.badValue");
   if (!validateKeySafe(sttKey, HK_KEY_MAX)) throw new LocalizedError("voice.error.key");
   if (!sttModel || !validateTokenSafe(sttModel, HK_MODEL_MAX)) throw new LocalizedError("voice.error.model");
+  if (stt === "local" && (!sttUrl || !validateRelayUrl(sttUrl))) {
+    throw new LocalizedError("voice.error.url");
+  }
 
-  const fwTts = tts === "edge_cf" ? "relay" : tts;
+  const fwTts = tts === "edge_cf" || tts === "local_ai" ? "relay" : tts;
   const lines = [`>ui_lang=${uiLang}`, `>voice.stt=${stt}`];
   if (form.clearSttKey) lines.push(">voice.stt_key=");
   else if (sttKey) lines.push(`>voice.stt_key=${sttKey}`);
   lines.push(`>voice.stt_model=${sttModel}`);
+  if (stt === "local") {
+    lines.push(`>voice.stt_url=${sttUrl}`);
+  }
   lines.push(`>voice.tts=${fwTts}`);
 
   // Only validate and emit TTS fields belonging to the selected provider so hidden
@@ -318,9 +357,9 @@ export function buildVoiceCommands(form = {}) {
       lines.push(`>voice.tts_model=${RELAY_DEFAULT_MODEL}`);
       lines.push(`>voice.tts_voice=${ttsVoice}`);
       lines.push(`>voice.tts_url=${ttsUrl}`);
-    } else if (tts === "fish") {
-      const ttsModel = (form.ttsModel ?? "").trim();
-      const ttsVoice = (form.ttsVoice ?? "").trim();
+    } else if (tts === "gemini") {
+      const ttsModel = (form.ttsModel === undefined ? GEMINI_TTS_DEFAULT_MODEL : String(form.ttsModel)).trim() || GEMINI_TTS_DEFAULT_MODEL;
+      const ttsVoice = (form.ttsVoice === undefined ? GEMINI_TTS_DEFAULT_VOICE : String(form.ttsVoice)).trim() || GEMINI_TTS_DEFAULT_VOICE;
       if (!validateTokenSafe(ttsModel, HK_MODEL_MAX)) throw new LocalizedError("voice.error.model");
       if (!validateTokenSafe(ttsVoice, HK_VOICE_MAX)) throw new LocalizedError("voice.error.voice");
       if (form.clearTtsKey) lines.push(">voice.tts_key=");
@@ -336,13 +375,13 @@ export function buildVoiceCommands(form = {}) {
       else if (ttsKey) lines.push(`>voice.tts_key=${ttsKey}`);
       lines.push(`>voice.tts_voice=${ttsVoice}`);
       lines.push(`>voice.tts_region=${ttsRegion}`);
-    } else if (tts === "relay") {
-      const ttsModel = (form.ttsModel ?? "").trim();
+    } else if (tts === "local_ai" || tts === "relay") {
+      const ttsModel = (form.ttsModel ?? "").trim() || RELAY_DEFAULT_MODEL;
       const ttsVoice = (form.ttsVoice ?? "").trim();
       const ttsUrl = (form.ttsUrl ?? "").trim();
       if (!validateTokenSafe(ttsModel, HK_MODEL_MAX)) throw new LocalizedError("voice.error.model");
       if (!validateTokenSafe(ttsVoice, HK_VOICE_MAX)) throw new LocalizedError("voice.error.voice");
-      if (!validateRelayUrl(ttsUrl)) throw new LocalizedError("voice.error.url");
+      if ((tts === "local_ai" && !ttsUrl) || !validateRelayUrl(ttsUrl)) throw new LocalizedError("voice.error.url");
       if (form.clearTtsKey) lines.push(">voice.tts_key=");
       else if (ttsKey) lines.push(`>voice.tts_key=${ttsKey}`);
       lines.push(`>voice.tts_model=${ttsModel}`);
@@ -363,7 +402,7 @@ export function buildVoiceCommands(form = {}) {
       lines.push(`>voice.tts_pitch=${ttsPitch}`);
     }
 
-    const emitTone = tts === "fish" || tts === "minimax" || form.ttsTone !== undefined;
+    const emitTone = tts === "gemini" || tts === "minimax" || form.ttsTone !== undefined;
     if (emitTone) {
       const ttsTone = form.ttsTone === undefined ? TTS_DEFAULT_TONE : form.ttsTone;
       if (!validateTtsTone(ttsTone)) throw new LocalizedError("voice.error.tone");

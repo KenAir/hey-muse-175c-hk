@@ -17,8 +17,9 @@
 #pragma once
 
 #define HK_STT_DEFAULT_MODEL        "gemini-2.5-flash-lite"
-#define HK_FISH_DEFAULT_MODEL       "s3-pro"
-#define HK_FISH_DEFAULT_VOICE_ID    ""
+#define HK_STT_LOCAL_DEFAULT_MODEL  "whisper-1"
+#define HK_GEMINI_TTS_DEFAULT_MODEL "gemini-2.5-flash-preview-tts"
+#define HK_GEMINI_TTS_DEFAULT_VOICE "Aoede"
 #define HK_AZURE_DEFAULT_REGION     "eastasia"
 #define HK_AZURE_VOICE_FEMALE       "zh-HK-HiuMaanNeural"
 #define HK_AZURE_VOICE_MALE         "zh-HK-WanLungNeural"

@@ -22,6 +22,7 @@
 #include <string.h>
 
 #include "cJSON.h"
+#include "hk_stt_format.h"
 #include "hk_tts_format.h"
 #include "hk_voice_config.h"
 #include "hk_voice_presets.h"
@@ -45,7 +46,7 @@ static const char *TAG = "hk_tts";
 #define HK_TTS_CHUNK_MAX_BYTES  120
 #define HK_TTS_CHUNK_BUF_BYTES  129
 #define HK_TTS_HTTP_CHUNK_BYTES   2048
-#define HK_TTS_DECODE_CHUNK_BYTES ((HK_TTS_HTTP_CHUNK_BYTES / 2) + 4)
+#define HK_TTS_DECODE_CHUNK_BYTES (HK_TTS_HTTP_CHUNK_BYTES + 16)
 #define HK_TTS_RING_WAIT_MS     15000
 #define HK_TTS_POLL_MS          5
 #define HK_TTS_AUTH_HDR_MAX     (HK_KEY_MAX + 16)
@@ -165,7 +166,14 @@ static bool cfg_ready_for_tts(const hk_voice_cfg_t *cfg)
         return false;
     }
     switch (cfg->tts_mode) {
-    case HK_TTS_FISH:
+    case HK_TTS_GEMINI: {
+        if (cfg->tts_key[0] == '\0') {
+            return false;
+        }
+        const char *model = cfg->tts_model[0] ? cfg->tts_model : HK_GEMINI_TTS_DEFAULT_MODEL;
+        char url_tmp[HK_TTS_URL_MAX];
+        return hk_stt_build_gemini_url(model, url_tmp, sizeof(url_tmp));
+    }
     case HK_TTS_MINIMAX:
         return cfg->tts_key[0] != '\0';
     case HK_TTS_AZURE: {
@@ -247,20 +255,22 @@ static bool perform_tts_http(uint32_t my_gen, const hk_voice_cfg_t *cfg,
     const char *body = NULL;
     size_t body_len = 0;
     const char *content_type = "application/json";
-    const char *fish_model = NULL;
 
-    if (cfg->tts_mode == HK_TTS_FISH) {
-        provider_name = "fish";
-        snprintf(url, HK_TTS_URL_MAX, "https://api.fish.audio/v1/tts");
-        json_body = hk_tts_build_fish_body_ex(text, cfg->tts_voice, cfg->tts_speed, cfg->tts_tone);
+    if (cfg->tts_mode == HK_TTS_GEMINI) {
+        provider_name = "gemini";
+        const char *model = cfg->tts_model[0] ? cfg->tts_model : HK_GEMINI_TTS_DEFAULT_MODEL;
+        if (!hk_stt_build_gemini_url(model, url, HK_TTS_URL_MAX)) {
+            ESP_LOGW(TAG, "TTS invalid Gemini model");
+            goto cleanup;
+        }
+        json_body = hk_tts_build_gemini_body_ex(text, cfg->tts_voice, cfg->tts_speed, cfg->tts_tone);
         if (!json_body) {
             ESP_LOGE(TAG, "TTS body build failed (%s)", provider_name);
             goto cleanup;
         }
         body = json_body;
         body_len = strlen(json_body);
-        fish_model = cfg->tts_model[0] ? cfg->tts_model : HK_FISH_DEFAULT_MODEL;
-        snprintf(auth_hdr, HK_TTS_AUTH_HDR_MAX, "Bearer %s", cfg->tts_key);
+        snprintf(auth_hdr, HK_TTS_AUTH_HDR_MAX, "%s", cfg->tts_key);
     } else if (cfg->tts_mode == HK_TTS_AZURE) {
         provider_name = "azure";
         const char *region = cfg->tts_region[0] ? cfg->tts_region : HK_AZURE_DEFAULT_REGION;
@@ -345,11 +355,8 @@ static bool perform_tts_http(uint32_t my_gen, const hk_voice_cfg_t *cfg,
     }
 
     esp_err_t herr = esp_http_client_set_header(client, "Content-Type", content_type);
-    if (herr == ESP_OK && cfg->tts_mode == HK_TTS_FISH) {
-        herr = esp_http_client_set_header(client, "Authorization", auth_hdr);
-        if (herr == ESP_OK) {
-            herr = esp_http_client_set_header(client, "model", fish_model);
-        }
+    if (herr == ESP_OK && cfg->tts_mode == HK_TTS_GEMINI) {
+        herr = esp_http_client_set_header(client, "x-goog-api-key", auth_hdr);
     } else if (herr == ESP_OK && cfg->tts_mode == HK_TTS_AZURE) {
         herr = esp_http_client_set_header(client, "Ocp-Apim-Subscription-Key", auth_hdr);
         if (herr == ESP_OK) {
@@ -415,12 +422,17 @@ static bool perform_tts_http(uint32_t my_gen, const hk_voice_cfg_t *cfg,
     }
 
     size_t total_written = 0;
-    bool id3_resolved = (chunk_idx == 0);
+    bool id3_resolved = (chunk_idx == 0) || (cfg->tts_mode == HK_TTS_GEMINI);
     uint8_t id3_hdr[10] = {0};
     size_t id3_hdr_len = 0;
     size_t id3_skip_rem = 0;
     hk_minimax_sse_t mm_sse;
     hk_tts_minimax_sse_init(&mm_sse);
+    hk_gemini_audio_t gm_audio;
+    hk_tts_gemini_audio_init(&gm_audio);
+    bool gemini_wav_sent = (chunk_idx > 0);
+    hk_wav_strip_t wav_strip;
+    hk_tts_wav_strip_init(&wav_strip);
 
     for (;;) {
         if (!is_current_gen(my_gen)) {
@@ -463,6 +475,30 @@ static bool perform_tts_http(uint32_t my_gen, const hk_voice_cfg_t *cfg,
             }
             data = s_decode_chunk;
             rem = dec;
+        } else if (cfg->tts_mode == HK_TTS_GEMINI) {
+            size_t dec = hk_tts_gemini_audio_feed(&gm_audio, s_http_chunk, (size_t)r,
+                                                  s_decode_chunk, HK_TTS_DECODE_CHUNK_BYTES);
+            if (dec == 0) {
+                continue;
+            }
+            if (!gemini_wav_sent) {
+                uint8_t wav_hdr[44];
+                hk_tts_write_stream_wav_header(wav_hdr, 24000U, 1U);
+                if (!push_to_ring(my_gen, provider_name, wav_hdr, sizeof(wav_hdr), &total_written)) {
+                    goto cleanup;
+                }
+                gemini_wav_sent = true;
+            }
+            data = s_decode_chunk;
+            rem = dec;
+        } else if (cfg->tts_mode == HK_TTS_RELAY && chunk_idx > 0) {
+            size_t stripped = hk_tts_wav_strip_feed(&wav_strip, s_http_chunk, (size_t)r,
+                                                    s_decode_chunk, HK_TTS_DECODE_CHUNK_BYTES);
+            if (stripped == 0) {
+                continue;
+            }
+            data = s_decode_chunk;
+            rem = stripped;
         }
 
         if (!id3_resolved) {
@@ -497,6 +533,10 @@ static bool perform_tts_http(uint32_t my_gen, const hk_voice_cfg_t *cfg,
 
     if (cfg->tts_mode == HK_TTS_MINIMAX && total_written == 0 && mm_sse.api_error) {
         ESP_LOGW(TAG, "TTS MiniMax API returned non-zero status_code");
+        goto cleanup;
+    }
+    if (cfg->tts_mode == HK_TTS_GEMINI && total_written == 0 && gm_audio.api_error) {
+        ESP_LOGW(TAG, "TTS Gemini API returned an error payload");
         goto cleanup;
     }
 

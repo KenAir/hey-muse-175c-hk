@@ -28,9 +28,14 @@ const {
   AZURE_VOICES,
   EDGE_DEFAULT_VOICE,
   EDGE_VOICES,
-  FISH_DEFAULT_MODEL,
-  FISH_MODELS,
+  GEMINI_TTS_DEFAULT_MODEL,
+  GEMINI_TTS_DEFAULT_VOICE,
+  GEMINI_TTS_MODELS,
+  GEMINI_TTS_VOICES,
   HK_KEY_MAX,
+  LOCAL_STT_DEFAULT_MODEL,
+  LOCAL_STT_PRESETS,
+  LOCAL_TTS_PRESETS,
   MINIMAX_DEFAULT_MODEL,
   MINIMAX_MODELS,
   MINIMAX_VOICES,
@@ -68,10 +73,11 @@ class FakeVoicePort {
       stt: "gemini",
       stt_key_set: false,
       stt_model: "gemini-2.5-flash-lite",
-      tts: "fish",
+      stt_url: "",
+      tts: "gemini",
       tts_key_set: false,
-      tts_model: "s3-pro",
-      tts_voice: "",
+      tts_model: GEMINI_TTS_DEFAULT_MODEL,
+      tts_voice: GEMINI_TTS_DEFAULT_VOICE,
       tts_region: "eastasia",
       tts_url: "",
       tts_speed: TTS_SPEED_DEFAULT,
@@ -152,14 +158,15 @@ class FakeVoicePort {
 test("parseVoiceStatus parses minimal and full @voice lines and ignores other lines", () => {
   assert.equal(parseVoiceStatus("I (10) muse_ble: unrelated log"), null);
   const minimal = parseVoiceStatus(
-    '@voice {"ui_lang":"zh_hk","stt":"gemini","stt_key_set":true,"tts":"fish","tts_key_set":false}',
+    '@voice {"ui_lang":"zh_hk","stt":"gemini","stt_key_set":true,"tts":"gemini","tts_key_set":false}',
   );
   assert.deepEqual(minimal, {
     ui_lang: "zh_hk",
     stt: "gemini",
     stt_key_set: true,
     stt_model: "gemini-2.5-flash-lite",
-    tts: "fish",
+    stt_url: "",
+    tts: "gemini",
     tts_key_set: false,
     tts_model: "",
     tts_voice: "",
@@ -170,6 +177,15 @@ test("parseVoiceStatus parses minimal and full @voice lines and ignores other li
     tts_tone: "neutral",
     hint: true,
   });
+
+  const localStt = parseVoiceStatus(
+    '@voice {"ui_lang":"zh_hk","stt":"local","stt_key_set":false,"stt_model":"whisper-1",'
+    + '"stt_url":"http://192.168.1.100:8080/v1/chat/completions","tts":"relay","tts_key_set":false,'
+    + '"tts_url":"http://192.168.1.100:8080/v1/audio/speech"}',
+  );
+  assert.equal(localStt.stt, "local");
+  assert.equal(localStt.stt_url, "http://192.168.1.100:8080/v1/chat/completions");
+  assert.equal(detectUiTtsMode(localStt), "local_ai");
 
   const full = parseVoiceStatus(
     '\x1b[0;32m@voice {"ui_lang":"en","stt":"muse","stt_key_set":false,"stt_model":"gemini-2.5-flash",'
@@ -188,7 +204,7 @@ test("parseVoiceStatus parses minimal and full @voice lines and ignores other li
   assert.equal(full.hint, false);
 
   const clampedFallback = parseVoiceStatus(
-    '@voice {"ui_lang":"zh_hk","stt":"muse","stt_key_set":false,"tts":"fish","tts_key_set":true,'
+    '@voice {"ui_lang":"zh_hk","stt":"muse","stt_key_set":false,"tts":"gemini","tts_key_set":true,'
     + '"tts_speed":999,"tts_pitch":-99,"tts_tone":"angry"}',
   );
   assert.equal(clampedFallback.tts_speed, 100);
@@ -197,8 +213,9 @@ test("parseVoiceStatus parses minimal and full @voice lines and ignores other li
 
   assert.throws(() => parseVoiceStatus("@voice {broken"));
   assert.throws(() => parseVoiceStatus('@voice {"error":"oom"}'));
-  assert.throws(() => parseVoiceStatus('@voice {"ui_lang":"fr","stt":"gemini","stt_key_set":true,"tts":"fish","tts_key_set":false}'));
-  assert.throws(() => parseVoiceStatus('@voice {"ui_lang":"zh_hk","stt":"whisper","stt_key_set":true,"tts":"fish","tts_key_set":false}'));
+  assert.throws(() => parseVoiceStatus('@voice {"ui_lang":"fr","stt":"gemini","stt_key_set":true,"tts":"gemini","tts_key_set":false}'));
+  assert.throws(() => parseVoiceStatus('@voice {"ui_lang":"zh_hk","stt":"whisper","stt_key_set":true,"tts":"gemini","tts_key_set":false}'));
+  assert.throws(() => parseVoiceStatus('@voice {"ui_lang":"zh_hk","stt":"gemini","stt_key_set":true,"tts":"fish","tts_key_set":false}'));
   assert.throws(() => parseVoiceStatus('@voice {"ui_lang":"zh_hk","stt":"gemini","stt_key_set":true,"tts":"polly","tts_key_set":false}'));
 
   const minimax = parseVoiceStatus(
@@ -214,17 +231,17 @@ test("parseVoiceStatus parses minimal and full @voice lines and ignores other li
 });
 
 test("buildVoiceCommands emits mode-scoped ordered lines and preserves saved fields", () => {
-  // fish: emits tts_speed & tts_tone; omits tts_region, tts_url & tts_pitch; ignores invalid hidden values.
+  // gemini TTS: emits tts_model, tts_voice, tts_speed & tts_tone; omits tts_region, tts_url & tts_pitch; ignores invalid hidden values.
   assert.deepEqual(
     buildVoiceCommands({
       uiLang: "zh_hk",
       stt: "gemini",
       sttKey: "",
       sttModel: "gemini-2.5-flash-lite",
-      tts: "fish",
+      tts: "gemini",
       ttsKey: "",
-      ttsModel: FISH_DEFAULT_MODEL,
-      ttsVoice: "ref-123",
+      ttsModel: GEMINI_TTS_DEFAULT_MODEL,
+      ttsVoice: "Aoede",
       ttsRegion: "INVALID_REGION",
       ttsUrl: "http://example.com/blocked",
       ttsSpeed: 110,
@@ -235,13 +252,59 @@ test("buildVoiceCommands emits mode-scoped ordered lines and preserves saved fie
       ">ui_lang=zh_hk",
       ">voice.stt=gemini",
       ">voice.stt_model=gemini-2.5-flash-lite",
-      ">voice.tts=fish",
-      ">voice.tts_model=s3-pro",
-      ">voice.tts_voice=ref-123",
+      ">voice.tts=gemini",
+      ">voice.tts_model=gemini-2.5-flash-preview-tts",
+      ">voice.tts_voice=Aoede",
       ">voice.tts_speed=110",
       ">voice.tts_tone=cheerful",
       ">voice.hint=1",
     ],
+  );
+
+  // local AI STT + local AI TTS: emits >voice.stt=local, >voice.stt_url, and maps local_ai TTS to >voice.tts=relay.
+  assert.deepEqual(
+    buildVoiceCommands({
+      uiLang: "zh_hk",
+      stt: "local",
+      sttKey: "",
+      sttModel: LOCAL_STT_DEFAULT_MODEL,
+      sttUrl: LOCAL_STT_PRESETS.strata.url,
+      tts: "local_ai",
+      ttsKey: "",
+      ttsModel: LOCAL_TTS_PRESETS.strata.model,
+      ttsVoice: LOCAL_TTS_PRESETS.strata.voice,
+      ttsUrl: LOCAL_TTS_PRESETS.strata.url,
+      ttsSpeed: 100,
+      hint: true,
+    }),
+    [
+      ">ui_lang=zh_hk",
+      ">voice.stt=local",
+      ">voice.stt_model=whisper-1",
+      ">voice.stt_url=http://192.168.1.100:8080/v1/chat/completions",
+      ">voice.tts=relay",
+      ">voice.tts_model=tts-1",
+      ">voice.tts_voice=zh-HK-HiuGaaiNeural",
+      ">voice.tts_url=http://192.168.1.100:8080/v1/audio/speech",
+      ">voice.tts_speed=100",
+      ">voice.hint=1",
+    ],
+  );
+  assert.throws(() =>
+    buildVoiceCommands({
+      uiLang: "zh_hk",
+      stt: "local",
+      sttUrl: "http://evil.com/v1/audio/transcriptions",
+      tts: "off",
+    }),
+  );
+  assert.throws(() =>
+    buildVoiceCommands({
+      uiLang: "zh_hk",
+      stt: "local",
+      sttUrl: "",
+      tts: "off",
+    }),
   );
 
   // azure: emits tts_voice, tts_region, tts_speed & tts_pitch; omits tts_model, tts_url & tts_tone.
@@ -309,9 +372,9 @@ test("buildVoiceCommands emits mode-scoped ordered lines and preserves saved fie
     buildVoiceCommands({
       uiLang: "zh_hk",
       stt: "muse",
-      tts: "fish",
-      ttsModel: FISH_DEFAULT_MODEL,
-      ttsVoice: "",
+      tts: "gemini",
+      ttsModel: GEMINI_TTS_DEFAULT_MODEL,
+      ttsVoice: "Zephyr",
       ttsSpeed: 120,
       ttsPitch: 5,
       ttsTone: "excited",
@@ -321,9 +384,9 @@ test("buildVoiceCommands emits mode-scoped ordered lines and preserves saved fie
       ">ui_lang=zh_hk",
       ">voice.stt=muse",
       ">voice.stt_model=gemini-2.5-flash-lite",
-      ">voice.tts=fish",
-      ">voice.tts_model=s3-pro",
-      ">voice.tts_voice=",
+      ">voice.tts=gemini",
+      ">voice.tts_model=gemini-2.5-flash-preview-tts",
+      ">voice.tts_voice=Zephyr",
       ">voice.tts_speed=120",
       ">voice.tts_pitch=5",
       ">voice.tts_tone=excited",
@@ -425,7 +488,8 @@ test("buildVoiceCommands emits mode-scoped ordered lines and preserves saved fie
   assert.equal(MINIMAX_MODELS.length, 4);
   assert.equal(MINIMAX_VOICES.length, 6);
   assert.equal(EDGE_VOICES.length, 3);
-  assert.equal(FISH_MODELS.length, 4);
+  assert.equal(GEMINI_TTS_MODELS.length, 2);
+  assert.equal(GEMINI_TTS_VOICES.length, 8);
   assert.equal(AZURE_REGIONS.length, 4);
 
   // edge_cf: maps to firmware relay + tts-1 + validated Worker URL + optional key + speed.
@@ -476,17 +540,18 @@ test("buildVoiceCommands emits mode-scoped ordered lines and preserves saved fie
 
   assert.equal(isTtsKeyMissing({ tts: "minimax", tts_key_set: false }), true);
   assert.equal(isTtsKeyMissing({ tts: "minimax", tts_key_set: true }), false);
-  assert.equal(isTtsKeyMissing({ tts: "fish", tts_key_set: false }), true);
+  assert.equal(isTtsKeyMissing({ tts: "gemini", tts_key_set: false }), true);
   assert.equal(isTtsKeyMissing({ tts: "azure", tts_key_set: false }), true);
-  assert.equal(isTtsKeyMissing({ tts: "fish", tts_key_set: true }), false);
+  assert.equal(isTtsKeyMissing({ tts: "gemini", tts_key_set: true }), false);
   assert.equal(isTtsKeyMissing({ tts: "relay", tts_key_set: false }), false);
   assert.equal(isTtsKeyMissing({ tts: "off", tts_key_set: false }), false);
 
   assert.throws(() => buildVoiceCommands({ uiLang: "zh_hk", stt: "gemini", sttKey: "part1 part2", tts: "off" }));
-  assert.throws(() => buildVoiceCommands({ uiLang: "zh_hk", stt: "gemini", tts: "fish", ttsKey: "part1 part2" }));
-  assert.throws(() => buildVoiceCommands({ uiLang: "zh_hk", stt: "gemini", tts: "fish", ttsSpeed: 65 }));
-  assert.throws(() => buildVoiceCommands({ uiLang: "zh_hk", stt: "gemini", tts: "fish", ttsSpeed: 145 }));
-  assert.throws(() => buildVoiceCommands({ uiLang: "zh_hk", stt: "gemini", tts: "fish", ttsTone: "angry" }));
+  assert.throws(() => buildVoiceCommands({ uiLang: "zh_hk", stt: "gemini", tts: "fish" }));
+  assert.throws(() => buildVoiceCommands({ uiLang: "zh_hk", stt: "gemini", tts: "gemini", ttsKey: "part1 part2" }));
+  assert.throws(() => buildVoiceCommands({ uiLang: "zh_hk", stt: "gemini", tts: "gemini", ttsSpeed: 65 }));
+  assert.throws(() => buildVoiceCommands({ uiLang: "zh_hk", stt: "gemini", tts: "gemini", ttsSpeed: 145 }));
+  assert.throws(() => buildVoiceCommands({ uiLang: "zh_hk", stt: "gemini", tts: "gemini", ttsTone: "angry" }));
   assert.throws(() => buildVoiceCommands({ uiLang: "zh_hk", stt: "gemini", tts: "azure", ttsPitch: -16 }));
   assert.throws(() => buildVoiceCommands({ uiLang: "zh_hk", stt: "gemini", tts: "azure", ttsPitch: 16 }));
   assert.throws(() => buildVoiceCommands({ uiLang: "zh_hk", stt: "gemini", tts: "relay", ttsUrl: "http://example.com/tts" }));
@@ -819,12 +884,21 @@ test("index.html keeps strict CSP and 5-step HK workshop controls", async () => 
     "voice-minimax-model",
     "voice-minimax-voice",
     "voice-minimax-voice-custom",
+    "voice-stt-local-fields",
+    "voice-stt-url",
+    "voice-stt-local-model",
     "voice-tts-edge-fields",
     "voice-edge-voice",
     "voice-edge-url",
-    "voice-tts-fish-fields",
-    "voice-fish-model",
-    "voice-fish-model-custom",
+    "voice-tts-gemini-fields",
+    "voice-gemini-model",
+    "voice-gemini-model-custom",
+    "voice-gemini-voice",
+    "voice-gemini-voice-custom",
+    "voice-tts-local-fields",
+    "voice-local-tts-url",
+    "voice-local-tts-model",
+    "voice-local-tts-voice",
     "voice-tts-azure-fields",
     "voice-azure-region",
     "voice-azure-region-custom",
@@ -874,7 +948,9 @@ test("index.html keeps strict CSP and 5-step HK workshop controls", async () => 
   assert.match(html, /<select id="voice-minimax-voice">/);
   assert.match(html, /<select id="voice-edge-voice">/);
   assert.match(html, /<select id="voice-azure-region">/);
-  assert.match(html, /<select id="voice-fish-model">/);
+  assert.match(html, /<select id="voice-gemini-model">/);
+  assert.match(html, /<select id="voice-gemini-voice">/);
+  assert.doesNotMatch(html, /voice-tts-fish-fields/);
   assert.match(html, /<a id="commit" href="https:\/\/github\.com\/KenAir\/hey-muse-175c-hk">main<\/a>/);
   assert.match(html, /<option value="muse" selected data-i18n="voice\.sttMuse">/);
   assert.match(html, /data-i18n="backup\.durationWarning"/);

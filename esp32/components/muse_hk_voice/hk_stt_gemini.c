@@ -22,6 +22,7 @@
 #include <stdlib.h>
 #include <string.h>
 
+#include "cJSON.h"
 #include "hk_stt_format.h"
 #include "hk_voice_config.h"
 #include "hk_voice_presets.h"
@@ -45,7 +46,8 @@ static const char *TAG = "hk_stt";
 #define HK_STT_HTTP_TIMEOUT_MS 5000
 #define HK_STT_DEADLINE_US     15000000LL
 #define HK_STT_WAV_BUF_BYTES   (HK_STT_WAV_HEADER_BYTES + HK_STT_MAX_PCM_BYTES)
-#define HK_STT_URL_MAX         160
+#define HK_STT_URL_MAX         (HK_URL_MAX + 1U)
+#define HK_STT_AUTH_HDR_MAX    (HK_KEY_MAX + 16U)
 
 #ifndef HK_HOST_TEST
 static const char HK_STT_JSON_PREFIX[] =
@@ -55,6 +57,14 @@ static const char HK_STT_JSON_PREFIX[] =
     "\"},{\"inline_data\":{\"mime_type\":\"audio/wav\",\"data\":\"";
 static const char HK_STT_JSON_SUFFIX[] =
     "\"}}]}]}";
+static const char HK_STT_LOCAL_CHAT_MID[] =
+    ",\"temperature\":0,\"messages\":[{\"role\":\"user\",\"content\":[{\"type\":\"text\",\"text\":\""
+    "請將呢段語音精準轉錄為香港繁體中文（廣東話口語可保留自然粵語用字，中英夾雜保留英文詞彙）。"
+    "只輸出轉錄文字，唔好加任何解釋或標點以外嘅前綴。"
+    "\"},{\"type\":\"input_audio\",\"input_audio\":{\"format\":\"wav\",\"data\":\"";
+static const char HK_STT_LOCAL_CHAT_SUFFIX[] =
+    "\"}}]}]}";
+static const char HK_STT_MP_BOUNDARY[] = "----MuseHKSttBoundary7e9a";
 #endif
 
 /* Packed (gen << 3) | (muse_stt_state_t & 7U).
@@ -172,12 +182,21 @@ static void lock_give(void)
 
 static bool cfg_ready_for_stt(const hk_voice_cfg_t *cfg)
 {
-    if (!cfg || cfg->stt_mode != HK_STT_GEMINI || cfg->stt_key[0] == '\0') {
+    if (!cfg) {
         return false;
     }
-    const char *model = cfg->stt_model[0] ? cfg->stt_model : HK_STT_DEFAULT_MODEL;
-    char url_tmp[HK_STT_URL_MAX];
-    return hk_stt_build_gemini_url(model, url_tmp, sizeof(url_tmp));
+    if (cfg->stt_mode == HK_STT_GEMINI) {
+        if (cfg->stt_key[0] == '\0') {
+            return false;
+        }
+        const char *model = cfg->stt_model[0] ? cfg->stt_model : HK_STT_DEFAULT_MODEL;
+        char url_tmp[HK_STT_URL_MAX];
+        return hk_stt_build_gemini_url(model, url_tmp, sizeof(url_tmp));
+    }
+    if (cfg->stt_mode == HK_STT_LOCAL) {
+        return cfg->stt_url[0] != '\0' && hk_voice_url_allowed(cfg->stt_url);
+    }
+    return false;
 }
 
 static bool publish_text_if_gen(uint32_t my_gen, const char *text)
@@ -250,34 +269,133 @@ static bool http_write_all(esp_http_client_handle_t client,
 static bool perform_stt_http(uint32_t my_gen, const hk_voice_cfg_t *cfg, size_t wav_len)
 {
     esp_http_client_handle_t client = NULL;
+    char *dyn_prefix = NULL;
+    char *dyn_suffix = NULL;
     bool opened = false;
     bool cancelled = false;
     bool ok = false;
 
-    const char *model = cfg->stt_model[0] ? cfg->stt_model : HK_STT_DEFAULT_MODEL;
-    if (!hk_stt_build_gemini_url(model, s_url_buf, HK_STT_URL_MAX)) {
-        ESP_LOGW(TAG, "STT invalid model configuration");
-        goto cleanup;
-    }
+    const bool is_local = (cfg->stt_mode == HK_STT_LOCAL);
+    const bool local_chat = is_local && hk_stt_url_is_chat_completions(cfg->stt_url);
+    const bool local_mp = is_local && !local_chat;
 
-    size_t prefix_len = sizeof(HK_STT_JSON_PREFIX) - 1U;
-    size_t suffix_len = sizeof(HK_STT_JSON_SUFFIX) - 1U;
-    size_t b64_len = hk_stt_base64_len(wav_len);
-    if (wav_len < HK_STT_WAV_HEADER_BYTES || wav_len > HK_STT_WAV_BUF_BYTES || b64_len == 0) {
+    if (wav_len < HK_STT_WAV_HEADER_BYTES || wav_len > HK_STT_WAV_BUF_BYTES) {
         ESP_LOGW(TAG, "STT invalid WAV length: %u", (unsigned)wav_len);
         goto cleanup;
     }
-    if (b64_len > (size_t)INT_MAX - prefix_len - suffix_len) {
-        ESP_LOGW(TAG, "STT request body exceeds limit");
-        goto cleanup;
-    }
-    size_t total_body_len = prefix_len + b64_len + suffix_len;
 
-    size_t klen = strlen(cfg->stt_key);
-    if (klen == 0 || klen > HK_KEY_MAX) {
-        goto cleanup;
+    const char *prefix_ptr = NULL;
+    size_t prefix_len = 0;
+    const char *suffix_ptr = NULL;
+    size_t suffix_len = 0;
+    size_t total_body_len = 0;
+    const char *content_type = "application/json";
+    char ct_mp[96] = {0};
+
+    if (!is_local) {
+        const char *model = cfg->stt_model[0] ? cfg->stt_model : HK_STT_DEFAULT_MODEL;
+        if (!hk_stt_build_gemini_url(model, s_url_buf, HK_STT_URL_MAX)) {
+            ESP_LOGW(TAG, "STT invalid model configuration");
+            goto cleanup;
+        }
+        size_t b64_len = hk_stt_base64_len(wav_len);
+        prefix_ptr = HK_STT_JSON_PREFIX;
+        prefix_len = sizeof(HK_STT_JSON_PREFIX) - 1U;
+        suffix_ptr = HK_STT_JSON_SUFFIX;
+        suffix_len = sizeof(HK_STT_JSON_SUFFIX) - 1U;
+        if (b64_len == 0 || b64_len > (size_t)INT_MAX - prefix_len - suffix_len) {
+            ESP_LOGW(TAG, "STT request body exceeds limit");
+            goto cleanup;
+        }
+        total_body_len = prefix_len + b64_len + suffix_len;
+        size_t klen = strlen(cfg->stt_key);
+        if (klen == 0 || klen > HK_KEY_MAX) {
+            goto cleanup;
+        }
+        memcpy(s_key_hdr, cfg->stt_key, klen + 1U);
+    } else {
+        if (!cfg->stt_url[0] || !hk_voice_url_allowed(cfg->stt_url)) {
+            ESP_LOGW(TAG, "STT invalid local URL");
+            goto cleanup;
+        }
+        snprintf(s_url_buf, HK_STT_URL_MAX, "%s", cfg->stt_url);
+        const char *model = cfg->stt_model[0] ? cfg->stt_model : HK_STT_LOCAL_DEFAULT_MODEL;
+
+        if (local_chat) {
+            cJSON *mj = cJSON_CreateString(model);
+            char *mjson = mj ? cJSON_PrintUnformatted(mj) : NULL;
+            cJSON_Delete(mj);
+            if (!mjson) {
+                goto cleanup;
+            }
+            size_t mid_len = sizeof(HK_STT_LOCAL_CHAT_MID) - 1U;
+            size_t mjson_len = strlen(mjson);
+            size_t pcap = 10U + mjson_len + mid_len + 1U;
+            dyn_prefix = (char *)hk_psram_alloc(pcap);
+            if (!dyn_prefix) {
+                cJSON_free(mjson);
+                goto cleanup;
+            }
+            int pn = snprintf(dyn_prefix, pcap, "{\"model\":%s%s", mjson, HK_STT_LOCAL_CHAT_MID);
+            cJSON_free(mjson);
+            if (pn <= 0 || (size_t)pn >= pcap) {
+                goto cleanup;
+            }
+            prefix_ptr = dyn_prefix;
+            prefix_len = (size_t)pn;
+            suffix_ptr = HK_STT_LOCAL_CHAT_SUFFIX;
+            suffix_len = sizeof(HK_STT_LOCAL_CHAT_SUFFIX) - 1U;
+            size_t b64_len = hk_stt_base64_len(wav_len);
+            if (b64_len == 0 || b64_len > (size_t)INT_MAX - prefix_len - suffix_len) {
+                goto cleanup;
+            }
+            total_body_len = prefix_len + b64_len + suffix_len;
+        } else {
+            /* Standard OpenAI /v1/audio/transcriptions multipart/form-data */
+            snprintf(ct_mp, sizeof(ct_mp), "multipart/form-data; boundary=%s", HK_STT_MP_BOUNDARY);
+            content_type = ct_mp;
+            dyn_prefix = (char *)hk_psram_alloc(256);
+            dyn_suffix = (char *)hk_psram_alloc(640);
+            if (!dyn_prefix || !dyn_suffix) {
+                goto cleanup;
+            }
+            int pn = snprintf(dyn_prefix, 256,
+                              "--%s\r\n"
+                              "Content-Disposition: form-data; name=\"file\"; filename=\"audio.wav\"\r\n"
+                              "Content-Type: audio/wav\r\n\r\n",
+                              HK_STT_MP_BOUNDARY);
+            int sn = snprintf(dyn_suffix, 640,
+                              "\r\n--%s\r\n"
+                              "Content-Disposition: form-data; name=\"model\"\r\n\r\n%s"
+                              "\r\n--%s\r\n"
+                              "Content-Disposition: form-data; name=\"language\"\r\n\r\nzh"
+                              "\r\n--%s\r\n"
+                              "Content-Disposition: form-data; name=\"response_format\"\r\n\r\njson"
+                              "\r\n--%s\r\n"
+                              "Content-Disposition: form-data; name=\"prompt\"\r\n\r\n"
+                              "請以香港繁體中文（廣東話）轉錄。"
+                              "\r\n--%s--\r\n",
+                              HK_STT_MP_BOUNDARY, model,
+                              HK_STT_MP_BOUNDARY,
+                              HK_STT_MP_BOUNDARY,
+                              HK_STT_MP_BOUNDARY,
+                              HK_STT_MP_BOUNDARY);
+            if (pn <= 0 || pn >= 256 || sn <= 0 || sn >= 640) {
+                goto cleanup;
+            }
+            prefix_ptr = dyn_prefix;
+            prefix_len = (size_t)pn;
+            suffix_ptr = dyn_suffix;
+            suffix_len = (size_t)sn;
+            total_body_len = prefix_len + wav_len + suffix_len;
+        }
+
+        if (cfg->stt_key[0] != '\0') {
+            snprintf(s_key_hdr, HK_STT_AUTH_HDR_MAX, "Bearer %s", cfg->stt_key);
+        } else {
+            s_key_hdr[0] = '\0';
+        }
     }
-    memcpy(s_key_hdr, cfg->stt_key, klen + 1U);
 
     if (!is_current_gen(my_gen)) {
         cancelled = true;
@@ -299,11 +417,13 @@ static bool perform_stt_http(uint32_t my_gen, const hk_voice_cfg_t *cfg, size_t 
         goto cleanup;
     }
 
-    esp_err_t herr = esp_http_client_set_header(client, "Content-Type", "application/json");
-    if (herr == ESP_OK) {
+    esp_err_t herr = esp_http_client_set_header(client, "Content-Type", content_type);
+    if (herr == ESP_OK && !is_local) {
         herr = esp_http_client_set_header(client, "x-goog-api-key", s_key_hdr);
+    } else if (herr == ESP_OK && is_local && s_key_hdr[0] != '\0') {
+        herr = esp_http_client_set_header(client, "Authorization", s_key_hdr);
     }
-    secure_zero(s_key_hdr, HK_KEY_MAX + 1U);
+    secure_zero(s_key_hdr, HK_STT_AUTH_HDR_MAX);
 
     if (herr != ESP_OK) {
         ESP_LOGE(TAG, "STT header set failed: %s", esp_err_to_name(herr));
@@ -328,41 +448,67 @@ static bool perform_stt_http(uint32_t my_gen, const hk_voice_cfg_t *cfg, size_t 
     }
     opened = true;
 
-    if (!http_write_all(client, my_gen, deadline_us, HK_STT_JSON_PREFIX, prefix_len, &cancelled)) {
+    if (!http_write_all(client, my_gen, deadline_us, prefix_ptr, prefix_len, &cancelled)) {
         goto cleanup;
     }
 
-    size_t off = 0;
-    while (off < wav_len) {
-        if (deadline_expired(deadline_us)) {
-            ESP_LOGW(TAG, "STT deadline exceeded during encode");
-            goto cleanup;
-        }
-        size_t raw_n = wav_len - off;
-        if (raw_n > HK_STT_B64_RAW_SLICE) {
-            raw_n = HK_STT_B64_RAW_SLICE;
-        }
-        size_t b64_n = 0;
-        lock_take();
-        if (!is_current_gen(my_gen)) {
+    if (local_mp) {
+        size_t off = 0;
+        while (off < wav_len) {
+            if (deadline_expired(deadline_us)) {
+                ESP_LOGW(TAG, "STT deadline exceeded during wav write");
+                goto cleanup;
+            }
+            size_t raw_n = wav_len - off;
+            if (raw_n > HK_STT_B64_CHUNK_BYTES) {
+                raw_n = HK_STT_B64_CHUNK_BYTES;
+            }
+            lock_take();
+            if (!is_current_gen(my_gen)) {
+                lock_give();
+                cancelled = true;
+                goto cleanup;
+            }
+            memcpy(s_b64_chunk, s_wav_buf + off, raw_n);
             lock_give();
-            cancelled = true;
-            goto cleanup;
+            if (!http_write_all(client, my_gen, deadline_us, s_b64_chunk, raw_n, &cancelled)) {
+                goto cleanup;
+            }
+            off += raw_n;
         }
-        b64_n = hk_stt_base64_encode(s_wav_buf + off, raw_n, s_b64_chunk, HK_STT_B64_CHUNK_BYTES);
-        lock_give();
+    } else {
+        size_t off = 0;
+        while (off < wav_len) {
+            if (deadline_expired(deadline_us)) {
+                ESP_LOGW(TAG, "STT deadline exceeded during encode");
+                goto cleanup;
+            }
+            size_t raw_n = wav_len - off;
+            if (raw_n > HK_STT_B64_RAW_SLICE) {
+                raw_n = HK_STT_B64_RAW_SLICE;
+            }
+            size_t b64_n = 0;
+            lock_take();
+            if (!is_current_gen(my_gen)) {
+                lock_give();
+                cancelled = true;
+                goto cleanup;
+            }
+            b64_n = hk_stt_base64_encode(s_wav_buf + off, raw_n, s_b64_chunk, HK_STT_B64_CHUNK_BYTES);
+            lock_give();
 
-        if (b64_n == 0) {
-            ESP_LOGE(TAG, "STT base64 encode failed");
-            goto cleanup;
+            if (b64_n == 0) {
+                ESP_LOGE(TAG, "STT base64 encode failed");
+                goto cleanup;
+            }
+            if (!http_write_all(client, my_gen, deadline_us, s_b64_chunk, b64_n, &cancelled)) {
+                goto cleanup;
+            }
+            off += raw_n;
         }
-        if (!http_write_all(client, my_gen, deadline_us, s_b64_chunk, b64_n, &cancelled)) {
-            goto cleanup;
-        }
-        off += raw_n;
     }
 
-    if (!http_write_all(client, my_gen, deadline_us, HK_STT_JSON_SUFFIX, suffix_len, &cancelled)) {
+    if (!http_write_all(client, my_gen, deadline_us, suffix_ptr, suffix_len, &cancelled)) {
         goto cleanup;
     }
 
@@ -432,12 +578,16 @@ static bool perform_stt_http(uint32_t my_gen, const hk_voice_cfg_t *cfg, size_t 
         goto cleanup;
     }
 
-    if (!hk_stt_parse_gemini_response(s_resp_buf, s_parsed_buf, HK_STT_TEXT_BUF_BYTES)) {
+    bool parsed = is_local
+                      ? hk_stt_parse_openai_response(s_resp_buf, s_parsed_buf, HK_STT_TEXT_BUF_BYTES)
+                      : hk_stt_parse_gemini_response(s_resp_buf, s_parsed_buf, HK_STT_TEXT_BUF_BYTES);
+    if (!parsed) {
         ESP_LOGW(TAG, "STT response parse failed (bytes=%u)", (unsigned)resp_len);
         goto cleanup;
     }
 
-    ESP_LOGI(TAG, "gemini stt done: wav=%uB resp=%uB", (unsigned)wav_len, (unsigned)resp_len);
+    ESP_LOGI(TAG, "%s stt done: wav=%uB resp=%uB",
+             is_local ? "local" : "gemini", (unsigned)wav_len, (unsigned)resp_len);
     ok = true;
 
 cleanup:
@@ -447,7 +597,13 @@ cleanup:
     if (client) {
         esp_http_client_cleanup(client);
     }
-    secure_zero(s_key_hdr, HK_KEY_MAX + 1U);
+    if (dyn_prefix) {
+        hk_psram_free(dyn_prefix);
+    }
+    if (dyn_suffix) {
+        hk_psram_free(dyn_suffix);
+    }
+    secure_zero(s_key_hdr, HK_STT_AUTH_HDR_MAX);
     s_url_buf[0] = '\0';
     s_resp_buf[0] = '\0';
     (void)cancelled;
@@ -505,7 +661,7 @@ static void release_unstarted_resources(void)
         return;
     }
     if (s_key_hdr) {
-        secure_zero(s_key_hdr, HK_KEY_MAX + 1U);
+        secure_zero(s_key_hdr, HK_STT_AUTH_HDR_MAX);
         hk_psram_free(s_key_hdr);
         s_key_hdr = NULL;
     }
@@ -618,7 +774,7 @@ static bool ensure_resources(void)
         s_url_buf[0] = '\0';
     }
     if (!s_key_hdr) {
-        s_key_hdr = (char *)hk_psram_alloc(HK_KEY_MAX + 1U);
+        s_key_hdr = (char *)hk_psram_alloc(HK_STT_AUTH_HDR_MAX);
         if (!s_key_hdr) {
             release_unstarted_resources();
             return false;

@@ -384,6 +384,10 @@ struct turn_t {
     uint8_t *mp3;            /* MP3_BUF */
     size_t mp3_len;
     bool mp3_ended;
+    bool pcm_checked;        /* true once stream header was inspected for RIFF/WAVE PCM */
+    bool pcm_mode;           /* true when s_turn.mp3 carries raw 16-bit LE PCM frames */
+    int pcm_rate;            /* PCM sample rate in Hz (8000..48000) */
+    uint8_t pcm_ch;          /* PCM channels (1 or 2) */
     mp3dec_t dec;
     resampler_t down;
     int kbps;
@@ -3647,6 +3651,10 @@ static bool tts_speak(int i)
     s_turn.silent = false;
     s_turn.mp3_len = 0;
     s_turn.mp3_ended = false;
+    s_turn.pcm_checked = false;
+    s_turn.pcm_mode = false;
+    s_turn.pcm_rate = 0;
+    s_turn.pcm_ch = 0;
     s_turn.kbps = 0;
     s_turn.down_rate = 0;
     mp3dec_init(&s_turn.dec);
@@ -3841,7 +3849,70 @@ static void pace_silently(void)
     }
 }
 
-/* Decodes buffered MP3 while the reply buffer has room. */
+/* Inspects the start of a TTS byte stream for a standard 16-bit LE RIFF/WAVE
+ * header (used by Gemini 24 kHz PCM TTS and Local AI WAV TTS). Returns:
+ *   > 0: header byte length consumed (sets pcm_mode/pcm_rate/pcm_ch)
+ *     0: need more bytes before deciding
+ *    -1: not a supported WAV PCM stream (fall through to MP3 decoder) */
+static int probe_wav_header(const uint8_t *buf, size_t len, bool ended,
+                            int *rate_out, uint8_t *ch_out)
+{
+    if (len < 12) {
+        return ended ? -1 : 0;
+    }
+    if (memcmp(buf, "RIFF", 4) != 0 || memcmp(buf + 8, "WAVE", 4) != 0) {
+        return -1;
+    }
+    size_t pos = 12;
+    bool got_fmt = false;
+    uint16_t audio_fmt = 0;
+    uint16_t channels = 0;
+    uint32_t sample_rate = 0;
+    uint16_t bits = 0;
+    while (pos + 8 <= len) {
+        uint32_t csz = (uint32_t)buf[pos + 4] |
+                       ((uint32_t)buf[pos + 5] << 8) |
+                       ((uint32_t)buf[pos + 6] << 16) |
+                       ((uint32_t)buf[pos + 7] << 24);
+        if (memcmp(buf + pos, "fmt ", 4) == 0) {
+            if (csz < 16) {
+                return -1;
+            }
+            if (pos + 8 + 16 > len) {
+                return ended ? -1 : 0;
+            }
+            const uint8_t *f = buf + pos + 8;
+            audio_fmt = (uint16_t)f[0] | ((uint16_t)f[1] << 8);
+            channels = (uint16_t)f[2] | ((uint16_t)f[3] << 8);
+            sample_rate = (uint32_t)f[4] | ((uint32_t)f[5] << 8) |
+                          ((uint32_t)f[6] << 16) | ((uint32_t)f[7] << 24);
+            bits = (uint16_t)f[14] | ((uint16_t)f[15] << 8);
+            got_fmt = true;
+        } else if (memcmp(buf + pos, "data", 4) == 0) {
+            if (!got_fmt || audio_fmt != 1 || bits != 16 ||
+                (channels != 1 && channels != 2) ||
+                sample_rate < 8000 || sample_rate > 48000) {
+                return -1;
+            }
+            *rate_out = (int)sample_rate;
+            *ch_out = (uint8_t)channels;
+            return (int)(pos + 8);
+        }
+        /* RIFF chunks are word-aligned; guard against absurd chunk sizes. */
+        if (csz > 4096) {
+            return -1;
+        }
+        size_t step = 8 + (size_t)csz + ((csz & 1U) ? 1U : 0U);
+        if (pos + step > len) {
+            return ended ? -1 : 0;
+        }
+        pos += step;
+    }
+    return ended ? -1 : 0;
+}
+
+/* Decodes buffered MP3 (or 16-bit LE WAV/PCM from Gemini/Local AI TTS) while
+ * the reply buffer has room. */
 static void decode(void)
 {
     if (s_turn.tts_msg < 0) {
@@ -3854,44 +3925,97 @@ static void decode(void)
         pace_silently();
         return;
     }
-    /*
-     * minimp3 only takes a frame once it can see the next one's header. Given
-     * less, it resets and says to skip all of it, which drops speech and clicks.
-     * So until the stream ends, leave the last MP3_HOLD bytes for more to arrive.
-     */
-    size_t hold = s_turn.mp3_ended ? 0 : MP3_HOLD;
+    if (!s_turn.pcm_checked && s_turn.mp3_len > 0) {
+        int rate = 0;
+        uint8_t ch = 0;
+        int hdr = probe_wav_header(s_turn.mp3, s_turn.mp3_len, s_turn.mp3_ended, &rate, &ch);
+        if (hdr == 0) {
+            return;   /* wait for rest of WAV header */
+        }
+        s_turn.pcm_checked = true;
+        if (hdr > 0) {
+            memmove(s_turn.mp3, s_turn.mp3 + hdr, s_turn.mp3_len - (size_t)hdr);
+            s_turn.mp3_len -= (size_t)hdr;
+            s_turn.pcm_mode = true;
+            s_turn.pcm_rate = rate;
+            s_turn.pcm_ch = ch;
+            s_turn.down_rate = rate;
+            s_turn.kbps = (rate * 16 * (int)ch) / 1000;
+            resampler_init(&s_turn.down, rate, MIC_RATE);
+            ESP_LOGI(TAG, "reply audio: %d Hz, %d ch, PCM WAV (%d kbps)", rate, (int)ch, s_turn.kbps);
+        }
+    }
     size_t off = 0;
-    while (s_turn.mp3_len - off > hold &&
-           xStreamBufferSpacesAvailable(s_out) >= (MINIMP3_MAX_SAMPLES_PER_FRAME / 2 + 8) * sizeof(int16_t)) {
-        mp3dec_frame_info_t info;
-        int samples = mp3dec_decode_frame(&s_turn.dec, s_turn.mp3 + off, s_turn.mp3_len - off, s_pcm, &info);
-        if (!info.frame_bytes) {
-            if (s_turn.mp3_ended) {
-                off = s_turn.mp3_len;   /* trailing junk */
+    if (s_turn.pcm_mode) {
+        const size_t frame_bytes = (size_t)s_turn.pcm_ch * 2U;
+        while (s_turn.mp3_len - off >= frame_bytes &&
+               xStreamBufferSpacesAvailable(s_out) >= (512 + 8) * sizeof(int16_t)) {
+            size_t avail_frames = (s_turn.mp3_len - off) / frame_bytes;
+            int samples = (int)(avail_frames > 256U ? 256U : avail_frames);
+            const uint8_t *p = s_turn.mp3 + off;
+            if (s_turn.pcm_ch == 2) {
+                for (int k = 0; k < samples; k++) {
+                    int16_t l = (int16_t)((uint16_t)p[0] | ((uint16_t)p[1] << 8));
+                    int16_t r = (int16_t)((uint16_t)p[2] | ((uint16_t)p[3] << 8));
+                    s_pcm[k] = (int16_t)(((int32_t)l + (int32_t)r) / 2);
+                    p += 4;
+                }
+            } else {
+                for (int k = 0; k < samples; k++) {
+                    s_pcm[k] = (int16_t)((uint16_t)p[0] | ((uint16_t)p[1] << 8));
+                    p += 2;
+                }
             }
-            break;
-        }
-        off += info.frame_bytes;
-        if (!samples) {
-            continue;
-        }
-        if (info.channels == 2) {
-            for (int k = 0; k < samples; k++) {
-                s_pcm[k] = (s_pcm[2 * k] + s_pcm[2 * k + 1]) / 2;
+            off += (size_t)samples * frame_bytes;
+            size_t n = resample(&s_turn.down, s_pcm, samples, s_pcm16);
+            if (s_turn.gen == s_gen.load() && n > 0) {
+                mark(M_AUDIO);
+                xStreamBufferSend(s_out, s_pcm16, n * sizeof(int16_t), 0);
             }
+            s_turn.pcm_out += n;
         }
-        if (s_turn.down_rate != info.hz) {
-            ESP_LOGI(TAG, "reply audio: %d Hz, %d ch, %d kbps", info.hz, info.channels, info.bitrate_kbps);
-            s_turn.down_rate = info.hz;
-            resampler_init(&s_turn.down, info.hz, MIC_RATE);
+        if (s_turn.mp3_ended && s_turn.mp3_len - off < frame_bytes) {
+            off = s_turn.mp3_len;   /* drop trailing odd byte if truncated */
         }
-        size_t n = resample(&s_turn.down, s_pcm, samples, s_pcm16);
-        if (s_turn.gen == s_gen.load()) {
-            mark(M_AUDIO);
-            xStreamBufferSend(s_out, s_pcm16, n * sizeof(int16_t), 0);
+    } else {
+        /*
+         * minimp3 only takes a frame once it can see the next one's header. Given
+         * less, it resets and says to skip all of it, which drops speech and clicks.
+         * So until the stream ends, leave the last MP3_HOLD bytes for more to arrive.
+         */
+        size_t hold = s_turn.mp3_ended ? 0 : MP3_HOLD;
+        while (s_turn.mp3_len - off > hold &&
+               xStreamBufferSpacesAvailable(s_out) >= (MINIMP3_MAX_SAMPLES_PER_FRAME / 2 + 8) * sizeof(int16_t)) {
+            mp3dec_frame_info_t info;
+            int samples = mp3dec_decode_frame(&s_turn.dec, s_turn.mp3 + off, s_turn.mp3_len - off, s_pcm, &info);
+            if (!info.frame_bytes) {
+                if (s_turn.mp3_ended) {
+                    off = s_turn.mp3_len;   /* trailing junk */
+                }
+                break;
+            }
+            off += info.frame_bytes;
+            if (!samples) {
+                continue;
+            }
+            if (info.channels == 2) {
+                for (int k = 0; k < samples; k++) {
+                    s_pcm[k] = (s_pcm[2 * k] + s_pcm[2 * k + 1]) / 2;
+                }
+            }
+            if (s_turn.down_rate != info.hz) {
+                ESP_LOGI(TAG, "reply audio: %d Hz, %d ch, %d kbps", info.hz, info.channels, info.bitrate_kbps);
+                s_turn.down_rate = info.hz;
+                resampler_init(&s_turn.down, info.hz, MIC_RATE);
+            }
+            size_t n = resample(&s_turn.down, s_pcm, samples, s_pcm16);
+            if (s_turn.gen == s_gen.load()) {
+                mark(M_AUDIO);
+                xStreamBufferSend(s_out, s_pcm16, n * sizeof(int16_t), 0);
+            }
+            s_turn.pcm_out += n;
+            s_turn.kbps = info.bitrate_kbps;
         }
-        s_turn.pcm_out += n;
-        s_turn.kbps = info.bitrate_kbps;
     }
     if (off) {
         memmove(s_turn.mp3, s_turn.mp3 + off, s_turn.mp3_len - off);

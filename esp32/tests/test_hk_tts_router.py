@@ -119,7 +119,11 @@ class HkTtsStaticContractTest(unittest.TestCase):
         self.assertIn("HK_TTS_HTTP_TIMEOUT_MS  30000", router_src)
         self.assertIn("hk_tts_next_sentence", router_src)
         self.assertIn("hk_tts_strip_id3v2", router_src)
-        self.assertIn("hk_tts_build_fish_body_ex", router_src)
+        self.assertIn("hk_tts_build_gemini_body_ex", router_src)
+        self.assertIn("hk_tts_gemini_audio_init", router_src)
+        self.assertIn("hk_tts_gemini_audio_feed", router_src)
+        self.assertIn("hk_tts_wav_strip_init", router_src)
+        self.assertIn("hk_tts_wav_strip_feed", router_src)
         self.assertIn("hk_tts_build_azure_ssml_ex", router_src)
         self.assertIn("hk_tts_build_relay_body_ex", router_src)
         self.assertIn("hk_tts_build_minimax_body_ex", router_src)
@@ -206,6 +210,7 @@ class HkTtsRouterHostTest(unittest.TestCase):
                 str(ROOT / "tests" / "hk_tts_router_harness.c"),
                 str(FAKES / "hk_fake_nvs.c"),
                 str(COMP / "hk_voice_config.c"),
+                str(COMP / "hk_stt_format.c"),
                 str(COMP / "hk_tts_format.c"),
                 str(COMP / "hk_tts_router.c"),
                 str(cjson_obj),

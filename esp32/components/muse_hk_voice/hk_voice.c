@@ -39,8 +39,8 @@ static const char *TAG = "hk_voice";
 static const char *tts_mode_label_for(hk_tts_mode_t mode)
 {
     switch (mode) {
-    case HK_TTS_FISH:
-        return "Fish Audio";
+    case HK_TTS_GEMINI:
+        return "Gemini";
     case HK_TTS_AZURE:
         return "Azure";
     case HK_TTS_RELAY:
@@ -55,7 +55,15 @@ static const char *tts_mode_label_for(hk_tts_mode_t mode)
 
 static const char *stt_mode_label_for(hk_stt_mode_t mode)
 {
-    return mode == HK_STT_GEMINI ? "Gemini" : "Muse";
+    switch (mode) {
+    case HK_STT_GEMINI:
+        return "Gemini";
+    case HK_STT_LOCAL:
+        return "Local AI";
+    case HK_STT_MUSE:
+    default:
+        return "Muse";
+    }
 }
 
 #if !CONFIG_MUSE_UI_FREEINK
@@ -86,9 +94,9 @@ static const char *ui_cycle_tts_mode(void)
     hk_tts_mode_t next;
     switch (s.tts_mode) {
     case HK_TTS_OFF:
-        next = HK_TTS_FISH;
+        next = HK_TTS_GEMINI;
         break;
-    case HK_TTS_FISH:
+    case HK_TTS_GEMINI:
         next = HK_TTS_AZURE;
         break;
     case HK_TTS_AZURE:
@@ -121,7 +129,19 @@ static const char *ui_cycle_stt_mode(void)
 {
     hk_voice_summary_t s;
     hk_voice_config_get_summary(&s);
-    hk_stt_mode_t next = s.stt_mode == HK_STT_GEMINI ? HK_STT_MUSE : HK_STT_GEMINI;
+    hk_stt_mode_t next;
+    switch (s.stt_mode) {
+    case HK_STT_MUSE:
+        next = HK_STT_GEMINI;
+        break;
+    case HK_STT_GEMINI:
+        next = HK_STT_LOCAL;
+        break;
+    case HK_STT_LOCAL:
+    default:
+        next = HK_STT_MUSE;
+        break;
+    }
     esp_err_t err = hk_voice_config_set_stt_mode(next);
     if (err != ESP_OK) {
         ESP_LOGW(TAG, "failed to persist stt_mode=%d: %d", (int)next, (int)err);

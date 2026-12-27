@@ -335,3 +335,104 @@ done:
     }
     return ok;
 }
+
+static unsigned char stt_ascii_lower(unsigned char c)
+{
+    return (c >= 'A' && c <= 'Z') ? (unsigned char)(c + ('a' - 'A')) : c;
+}
+
+bool hk_stt_url_is_chat_completions(const char *url)
+{
+    if (!url) {
+        return false;
+    }
+    static const char needle[] = "/chat/completions";
+    const size_t nlen = sizeof(needle) - 1U;
+    for (size_t i = 0; url[i] != '\0'; i++) {
+        size_t j = 0;
+        while (j < nlen && url[i + j] != '\0' &&
+               stt_ascii_lower((unsigned char)url[i + j]) == (unsigned char)needle[j]) {
+            j++;
+        }
+        if (j == nlen) {
+            return true;
+        }
+    }
+    return false;
+}
+
+bool hk_stt_parse_openai_response(const char *json, char *out, size_t cap)
+{
+    if (out && cap > 0) {
+        out[0] = '\0';
+    }
+    if (!json || !out || cap <= 1U) {
+        return false;
+    }
+
+    bool ok = false;
+    size_t json_len = strlen(json);
+    const char *end = NULL;
+    cJSON *root = cJSON_ParseWithLengthOpts(json, json_len, &end, 0);
+    while (end && end < json + json_len && is_ascii_ws((unsigned char)*end)) {
+        end++;
+    }
+    if (!cJSON_IsObject(root) || !end || end != json + json_len) {
+        goto done;
+    }
+    if (obj_get_cs(root, "error") != NULL) {
+        goto done;
+    }
+
+    const char *raw = NULL;
+    const cJSON *text_item = obj_get_cs(root, "text");
+    if (cJSON_IsString(text_item) && text_item->valuestring) {
+        raw = text_item->valuestring;
+    } else {
+        const cJSON *choices = obj_get_cs(root, "choices");
+        const cJSON *c0 = (cJSON_IsArray(choices) && choices->child) ? choices->child : NULL;
+        const cJSON *msg = cJSON_IsObject(c0) ? obj_get_cs(c0, "message") : NULL;
+        const cJSON *content = cJSON_IsObject(msg) ? obj_get_cs(msg, "content") : NULL;
+        if (cJSON_IsString(content) && content->valuestring) {
+            raw = content->valuestring;
+        }
+    }
+    if (!raw) {
+        goto done;
+    }
+
+    /* Skip leading whitespace and any <think>...</think> reasoning preamble. */
+    const char *p = raw;
+    while (*p != '\0' && is_ascii_ws((unsigned char)*p)) {
+        p++;
+    }
+    if (strncmp(p, "<think>", 7) == 0) {
+        const char *close = strstr(p + 7, "</think>");
+        if (close) {
+            p = close + 8;
+        }
+    }
+    while (*p != '\0' && is_ascii_ws((unsigned char)*p)) {
+        p++;
+    }
+
+    size_t len = strlen(p);
+    while (len > 0 && is_ascii_ws((unsigned char)p[len - 1U])) {
+        len--;
+    }
+    if (len == 0 || len >= cap) {
+        goto done;
+    }
+    memcpy(out, p, len);
+    out[len] = '\0';
+    ok = true;
+
+done:
+    if (root) {
+        cJSON_Delete(root);
+    }
+    if (!ok) {
+        out[0] = '\0';
+    }
+    return ok;
+}

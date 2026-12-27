@@ -425,76 +425,190 @@ function drawCat(c, t, pose, dy) {
 }
 
 function drawPanda(c, t, pose, dy) {
+  // Hand-drawn charcoal-ink Panda BB pixel style: warm paper-white fur,
+  // fuzzy ink-black ears & tilted teardrop eye patches, big sitting paws,
+  // sleepy Z.. curl in thinking, roly-poly playful lean in speaking, and ink '' ticks.
   const white = t.white;
-  const black = "#222430";
-  const rim = "#4a5166"; // subtle ear/limb rim so panda stays crisp on dark AMOLED
-  const o = t.outline;
-  const armY = pose === "tap0" || pose === "tap1" ? -4 : 0;
+  const furShade = "#ded7cb";
+  const ink = "#1e1f27";
+  const charcoal = "#3d404f";
+  const rim = "#6e7387"; // crisp fuzzy-ink contour so black ears & paws pop on dark AMOLED
+  const accentInk = "#9ea7bd"; // visible on both pitch-black AMOLED and warm paper preview
+  const isSleepy = pose === "think0" || pose === "think1";
+  const isPlayful = pose === "speak0" || pose === "speak1" || pose === "speak2";
+  const isHappyTap = pose === "tap0" || pose === "tap1";
+  const headY = isSleepy ? dy + 2 : dy;
+  const pawLift = isHappyTap ? -4 : isPlayful ? -1 : 0;
 
-  // Round black ears with subtle rim highlight
-  c.circle(13, 12 + dy, 4.5, black);
-  c.circle(34, 12 + dy, 4.5, black);
-  c.px(11, 9 + dy, rim);
-  c.px(12, 8 + dy, rim);
-  c.px(35, 9 + dy, rim);
-  c.px(34, 8 + dy, rim);
+  // Fluffy round charcoal ears perched high-outward like the ink sketch
+  c.ellipse(12, 12 + headY, 4.4, 4.0, ink);
+  c.ellipse(36, 12 + headY, 4.4, 4.0, ink);
+  // Fuzzy brush texture pixels on outer ears
+  c.px(8, 10 + headY, charcoal);
+  c.px(9, 8 + headY, rim);
+  c.px(11, 8 + headY, rim);
+  c.px(14, 8 + headY, charcoal);
+  c.px(39, 10 + headY, charcoal);
+  c.px(38, 8 + headY, rim);
+  c.px(36, 8 + headY, rim);
+  c.px(33, 8 + headY, charcoal);
 
-  // Chubby panda body (black shoulders/back, round white belly)
-  c.ellipse(24, 35 + dy, 10, 7.5, black);
-  c.ellipse(24, 36 + dy, 7, 5.5, white);
-  // Black paws/legs
-  c.ellipse(18, 41 + dy, 3.2, 2.4, black);
-  c.ellipse(30, 41 + dy, 3.2, 2.4, black);
-  c.px(17, 41 + dy, rim);
-  c.px(29, 41 + dy, rim);
+  // Roly-poly baby panda body matching the sketch's 3 full-body poses
+  if (isSleepy) {
+    // Bottom-left sketch: curled-up drowsy panda resting chin on chubby black paws
+    c.ellipse(24, 35 + dy, 13.5, 7.2, ink);
+    c.ellipse(24, 37 + dy, 8.2, 4.5, charcoal);
+    c.ellipse(24, 38 + dy, 6.2, 3.2, white);
+    // Tucked-in chunky front paws cradling chin
+    c.ellipse(14, 37 + dy, 5.2, 4.2, ink);
+    c.ellipse(34, 37 + dy, 5.2, 4.2, ink);
+    c.px(11, 35 + dy, rim);
+    c.px(36, 35 + dy, rim);
+    c.ellipse(19, 39 + dy, 4.2, 2.8, ink);
+    c.ellipse(29, 39 + dy, 4.2, 2.8, ink);
+  } else if (isPlayful) {
+    // Bottom-right sketch: chubby side-turned panda with white back hump & wide black saddle
+    c.ellipse(21, 34 + dy, 12.2, 8.0, white);
+    c.ellipse(21, 37 + dy, 10.5, 4.6, furShade);
+    // Bold black shoulder/chest saddle band & chunky crawling paws
+    c.ellipse(25, 34 + dy, 8.8, 7.6, ink);
+    c.ellipse(14, 39 + dy, 4.4, 3.6, ink);
+    c.ellipse(24, 41 + dy + pawLift, 4.4, 3.2, ink);
+    c.ellipse(33, 40 + dy, 4.2, 3.2, ink);
+    c.px(12, 38 + dy, rim);
+    c.px(22, 41 + dy + pawLift, rim);
+    c.px(33, 40 + dy, rim);
+    // Soft white cheek/belly peek
+    c.ellipse(19, 35 + dy, 3.6, 3.0, white);
+  } else {
+    // Top-right sketch: adorable roly-poly sitting Panda BB hugging paws with big oval hind feet
+    c.ellipse(24, 34 + dy, 11.2, 7.8, ink);
+    c.ellipse(24, 36 + dy, 7.6, 5.8, white);
+    c.ellipse(24, 39 + dy, 6.0, 2.8, furShade);
+    // Arms wrapped softly across chest / raised on tap
+    c.ellipse(15, 32 + dy + pawLift, 3.6, 4.4, ink);
+    c.ellipse(33, 32 + dy + pawLift, 3.6, 4.4, ink);
+    if (!isHappyTap) {
+      c.ellipse(20, 34 + dy, 3.6, 2.8, ink);
+      c.ellipse(28, 34 + dy, 3.6, 2.8, ink);
+    }
+    // Iconic big round black sitting hind feet from top-right sketch
+    c.ellipse(15, 41 + dy, 4.8, 3.6, ink);
+    c.ellipse(33, 41 + dy, 4.8, 3.6, ink);
+    c.px(13, 40 + dy, rim);
+    c.px(14, 39 + dy, charcoal);
+    c.px(34, 40 + dy, rim);
+    c.px(33, 39 + dy, charcoal);
+  }
 
-  // Round fluffy white head
-  c.ellipse(24, 20 + dy, 12.5, 9.5, white);
+  // Wide chubby fluffy white head (matches top-left portrait!)
+  c.ellipse(24, 20 + headY, 12.8, 9.6, white);
+  // Subtle warm chin & cheek shading
+  c.ellipse(24, 27 + headY, 8.8, 2.2, furShade);
+  // Crisp charcoal-ink outline + subtle hand-drawn fuzzy pixels
+  c.outline(ink);
+  // Subtle charcoal-rim highlight around outer ears & paws so silhouette stays crisp on AMOLED
+  c.px(9, 12 + headY, charcoal);
+  c.px(10, 9 + headY, rim);
+  c.px(13, 8 + headY, rim);
+  c.px(39, 12 + headY, charcoal);
+  c.px(38, 9 + headY, rim);
+  c.px(35, 8 + headY, rim);
+  c.px(11, 22 + headY, rim);
+  c.px(37, 22 + headY, rim);
+  c.px(19, 10 + headY, charcoal);
+  c.px(29, 10 + headY, charcoal);
+  if (!isSleepy && !isPlayful) {
+    c.hline(13, 17, 44 + dy, charcoal);
+    c.hline(31, 35, 44 + dy, charcoal);
+    c.px(11, 41 + dy, rim);
+    c.px(37, 41 + dy, rim);
+  }
 
-  // Crisp silhouette outline (dark + subtle rim)
-  c.outline(o);
+  // Signature tilted teardrop/oval charcoal eye patches (angled inward at top, wider at bottom)
+  c.ellipse(18, 20 + headY, 3.6, 4.1, ink);
+  c.px(19, 16 + headY, ink);
+  c.px(15, 22 + headY, ink);
+  c.px(16, 23 + headY, ink);
+  c.ellipse(30, 20 + headY, 3.6, 4.1, ink);
+  c.px(29, 16 + headY, ink);
+  c.px(33, 22 + headY, ink);
+  c.px(32, 23 + headY, ink);
 
-  // Iconic tilted black eye patches (slightly wider so big listening eyes stay sweet)
-  c.ellipse(18, 20 + dy, 4.3, 3.5, black);
-  c.ellipse(29, 20 + dy, 4.3, 3.5, black);
-  c.px(15, 18 + dy, black);
-  c.px(32, 18 + dy, black);
-
-  // Sparkling eyes inside patches (keep listening eyes cute instead of oversized)
-  if (pose === "listen0" || pose === "listen1") {
-    for (const cx of [18, 29]) {
-      c.rect(cx - 1, 18 + dy, 3, 4, "#ffffff");
-      c.px(cx, 19 + dy, "#222430");
-      c.px(cx + 1, 19 + dy, "#8eeaff");
-      c.px(cx - 1, 21 + dy, "#8eeaff");
+  // Expressive eyes tailored to each sketch pose
+  if (isSleepy) {
+    // Peaceful sleepy closed arcs
+    c.hline(17, 19, 21 + headY, "#ffffff");
+    c.px(16, 20 + headY, "#cfc9c0");
+    c.hline(29, 31, 21 + headY, "#ffffff");
+    c.px(32, 20 + headY, "#cfc9c0");
+  } else if (pose === "blink") {
+    c.hline(17, 19, 20 + headY, "#ffffff");
+    c.hline(29, 31, 20 + headY, "#ffffff");
+  } else if (isHappyTap) {
+    for (const cx of [18, 30]) {
+      c.px(cx - 1, 20 + headY, "#ffffff");
+      c.px(cx, 19 + headY, "#ffffff");
+      c.px(cx + 1, 20 + headY, "#ffffff");
+    }
+  } else if (pose === "listen0" || pose === "listen1") {
+    for (const cx of [18, 30]) {
+      c.rect(cx - 1, 18 + headY, 3, 3, "#ffffff");
+      c.px(cx, 19 + headY, ink);
+      c.px(cx - 1, 18 + headY, "#8eeaff");
     }
   } else {
-    drawEyes(c, pose, dy, "#ffffff", "#8eeaff", 20, 18, 29);
+    // Classic sweet ink-panda eyes with bright specular catchlight
+    c.rect(18, 19 + headY, 2, 2, "#ffffff");
+    c.px(19, 20 + headY, "#c8e8ff");
+    c.rect(29, 19 + headY, 2, 2, "#ffffff");
+    c.px(30, 20 + headY, "#c8e8ff");
   }
-  drawBlush(c, dy, t.blush, 23);
 
-  // Cute round nose & mouth
-  c.rect(23, 22 + dy, 2, 2, black);
-  drawMouth(c, pose, dy, black, t.pink, 24);
+  // Soft rosy cheeks (subtle on classic charcoal palette)
+  drawBlush(c, headY, t.blush, 23);
 
-  // Black arms holding a bright green bamboo shoot!
-  c.ellipse(15, 34 + dy + armY, 2.8, 3.6, black);
-  c.ellipse(32, 33 + dy + armY, 2.8, 3.4, black);
-  c.px(14, 32 + dy + armY, rim);
-  c.px(33, 31 + dy + armY, rim);
+  // Characteristic tiny inverted-triangle ink nose (like top-left sketch!)
+  c.hline(23, 25, 22 + headY, ink);
+  c.px(24, 23 + headY, ink);
 
-  // Bamboo shoot diagonally on right paw
-  const bx = 29;
-  const by = 36 + dy + armY;
-  c.line(bx, by + 2, bx + 5, by - 9, "#3ab55c");
-  c.line(bx + 1, by + 2, bx + 6, by - 9, "#5fd66d");
-  // Node ticks
-  c.px(bx + 2, by - 2, "#247a3c");
-  c.px(bx + 4, by - 5, "#247a3c");
-  // Bamboo leaves
-  c.hline(bx + 5, bx + 9, by - 9, "#5fd66d");
-  c.hline(bx + 6, bx + 9, by - 8, "#3ab55c");
-  c.hline(bx + 4, bx + 7, by - 11, "#7ee878");
+  // Wide gentle curved ink smile matching top-left portrait
+  if (pose === "speak1" || pose === "speak2") {
+    c.hline(22, 26, 25 + headY, ink);
+    c.rect(23, 26 + headY, 3, 2, t.pink);
+  } else if (pose === "speak0") {
+    c.rect(23, 25 + headY, 2, 2, t.pink);
+    c.px(23, 25 + headY, ink);
+  } else {
+    c.px(20, 24 + headY, ink);
+    c.px(21, 25 + headY, ink);
+    c.hline(22, 26, 26 + headY, ink);
+    c.px(27, 25 + headY, ink);
+    c.px(28, 24 + headY, ink);
+    c.px(24, 24 + headY, ink);
+  }
+
+  // Hand-drawn charcoal sketch accents: Z.. when sleepy, cute '' joy ticks when idle/happy
+  if (isSleepy) {
+    const zy = pose === "think1" ? 5 : 6;
+    const zc = accentInk;
+    c.hline(5, 9, zy, zc);
+    c.px(8, zy + 1, zc);
+    c.px(7, zy + 2, zc);
+    c.px(6, zy + 3, zc);
+    c.hline(5, 9, zy + 4, zc);
+    c.px(11, zy + 4, t.wave);
+  } else if (pose === "idle0" || pose === "idle1" || isPlayful) {
+    const ty = pose === "idle1" || pose === "speak1" ? 5 : 6;
+    const tick = accentInk;
+    // Double ink motion ticks '' above right ear (from top-left & top-right sketches!)
+    c.line(40, ty + 2, 41, ty, tick);
+    c.line(42, ty + 3, 44, ty + 1, tick);
+    if (isPlayful) {
+      c.line(6, 30 + dy, 7, 28 + dy, tick);
+      c.line(8, 31 + dy, 9, 29 + dy, tick);
+    }
+  }
 }
 
 function drawShiba(c, t, pose, dy) {

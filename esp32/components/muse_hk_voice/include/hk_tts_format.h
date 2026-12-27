@@ -45,14 +45,58 @@ size_t hk_tts_next_sentence(const char *text, size_t offset, size_t max_bytes,
  * returns the number of bytes to skip from the start of `buf`. */
 size_t hk_tts_strip_id3v2(const uint8_t *buf, size_t len, size_t *skip_remaining);
 
-/* Builds Fish Audio JSON body with inline tone tag, latency:"low",
- * temperature, and prosody.speed (`speed_pct / 100.0`).
+/* Builds Google Gemini standard TTS generateContent JSON body with
+ * responseModalities:["AUDIO"], prebuiltVoiceConfig.voiceName, and natural
+ * Hong Kong Cantonese style/speed/tone prompt guidance.
  * Free the returned buffer with cJSON_free(). */
-char *hk_tts_build_fish_body_ex(const char *text, const char *voice_id,
-                                uint8_t speed_pct, const char *tone);
+char *hk_tts_build_gemini_body_ex(const char *text, const char *voice_name,
+                                  uint8_t speed_pct, const char *tone);
 
-/* Convenience wrapper calling hk_tts_build_fish_body_ex(..., 100, "neutral"). */
-char *hk_tts_build_fish_body(const char *text, const char *voice_id);
+/* Convenience wrapper calling hk_tts_build_gemini_body_ex(..., 100, "neutral"). */
+char *hk_tts_build_gemini_body(const char *text, const char *voice_name);
+
+/* Writes a 44-byte streaming RIFF/WAVE header (16-bit LE PCM, data size
+ * 0xFFFFFFFF) so muse_chat_session's decode() resamples and plays PCM
+ * seamlessly across multi-sentence chunks. */
+void hk_tts_write_stream_wav_header(uint8_t hdr[44], uint32_t sample_rate, uint16_t channels);
+
+/* Zero-heap, split-read-safe streaming JSON base64-to-PCM decoder for Google
+ * Gemini TTS generateContent responses ("data": "<base64 24kHz PCM>"). */
+typedef struct {
+    uint8_t state;
+    uint8_t match_pos;
+    uint32_t b64_acc;
+    uint8_t b64_count;
+    bool escaped;
+    uint8_t err_match_pos;
+    uint8_t err_state;
+    bool api_error;
+} hk_gemini_audio_t;
+
+void hk_tts_gemini_audio_init(hk_gemini_audio_t *st);
+
+/* Feeds `in_len` bytes of Gemini JSON into the decoder, writing raw PCM bytes
+ * into `out` (never exceeding `out_cap`). Returns the exact byte count written. */
+size_t hk_tts_gemini_audio_feed(hk_gemini_audio_t *st,
+                                const uint8_t *in, size_t in_len,
+                                uint8_t *out, size_t out_cap);
+
+/* Streaming RIFF/WAVE header stripper for chunk >= 1 of multi-sentence WAV
+ * responses (e.g. Local AI TTS). Passes non-RIFF streams through untouched. */
+typedef struct {
+    uint8_t state;      /* 0=probe, 1=scan chunks, 2=skip subchunk, 3=passthrough */
+    uint8_t buf[12];
+    uint8_t buf_len;
+    size_t skip_rem;
+} hk_wav_strip_t;
+
+void hk_tts_wav_strip_init(hk_wav_strip_t *st);
+
+/* Feeds `in_len` bytes, copying post-header payload bytes (or full non-WAV
+ * stream) into `out` (up to `out_cap`). Returns bytes written to `out`. */
+size_t hk_tts_wav_strip_feed(hk_wav_strip_t *st,
+                             const uint8_t *in, size_t in_len,
+                             uint8_t *out, size_t out_cap);
 
 /* Builds Azure SSML XML into `out`, XML-escaping text, validating voice_name
  * contains only [A-Za-z0-9_-], and wrapping with <prosody rate pitch> when

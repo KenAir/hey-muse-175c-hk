@@ -146,6 +146,7 @@ class HkVoiceStaticContractTest(unittest.TestCase):
             "hk_voice_config_set_stt_mode",
             "hk_voice_config_set_stt_key",
             "hk_voice_config_set_stt_model",
+            "hk_voice_config_set_stt_url",
             "hk_voice_config_set_tts_mode",
             "hk_voice_config_set_tts_key",
             "hk_voice_config_set_tts_model",
@@ -169,11 +170,14 @@ class HkVoiceStaticContractTest(unittest.TestCase):
             self.assertIn(sym, console_h)
 
         presets_h = (COMP / "include" / "hk_voice_presets.h").read_text(encoding="utf-8")
-        self.assertIn('HK_FISH_DEFAULT_MODEL       "s3-pro"', presets_h)
-        self.assertIn('HK_FISH_DEFAULT_VOICE_ID    ""', presets_h)
+        self.assertIn('HK_GEMINI_TTS_DEFAULT_MODEL "gemini-2.5-flash-preview-tts"', presets_h)
+        self.assertIn('HK_GEMINI_TTS_DEFAULT_VOICE "Aoede"', presets_h)
         self.assertIn('HK_STT_DEFAULT_MODEL        "gemini-2.5-flash-lite"', presets_h)
+        self.assertIn('HK_STT_LOCAL_DEFAULT_MODEL  "whisper-1"', presets_h)
         self.assertIn('HK_MINIMAX_DEFAULT_MODEL   "speech-2.8-turbo"', presets_h)
         self.assertIn("#define HK_KEY_MAX     512", cfg_h)
+        self.assertIn("HK_TTS_GEMINI = 1", cfg_h)
+        self.assertIn("HK_STT_LOCAL = 2", cfg_h)
         self.assertIn("HK_TTS_MINIMAX = 4", cfg_h)
 
         cfg_c = (COMP / "hk_voice_config.c").read_text(encoding="utf-8")
@@ -286,9 +290,10 @@ class HkVoiceConfigHostTest(unittest.TestCase):
                     "stt": "gemini",
                     "stt_key_set": True,
                     "stt_model": "gemini-2.5-flash-lite",
-                    "tts": "fish",
+                    "stt_url": "",
+                    "tts": "gemini",
                     "tts_key_set": True,
-                    "tts_model": "s3-pro",
+                    "tts_model": "gemini-2.5-flash-preview-tts",
                     "tts_voice": 'voice"with\\esc',
                     "tts_region": "eastasia",
                     "tts_url": "https://relay.example.com/tts",

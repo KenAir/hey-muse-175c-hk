@@ -57,14 +57,22 @@ static void secure_zero(void *p, size_t n)
 
 static const char *stt_mode_name(hk_stt_mode_t mode)
 {
-    return mode == HK_STT_GEMINI ? "gemini" : "muse";
+    switch (mode) {
+    case HK_STT_GEMINI:
+        return "gemini";
+    case HK_STT_LOCAL:
+        return "local";
+    case HK_STT_MUSE:
+    default:
+        return "muse";
+    }
 }
 
 static const char *tts_mode_name(hk_tts_mode_t mode)
 {
     switch (mode) {
-    case HK_TTS_FISH:
-        return "fish";
+    case HK_TTS_GEMINI:
+        return "gemini";
     case HK_TTS_AZURE:
         return "azure";
     case HK_TTS_RELAY:
@@ -173,6 +181,7 @@ static char *status_json_alloc(const hk_voice_cfg_t *cfg)
               cJSON_AddStringToObject(root, "stt", stt_mode_name(cfg->stt_mode)) != NULL &&
               cJSON_AddBoolToObject(root, "stt_key_set", cfg->stt_key[0] != '\0') != NULL &&
               cJSON_AddStringToObject(root, "stt_model", cfg->stt_model) != NULL &&
+              cJSON_AddStringToObject(root, "stt_url", cfg->stt_url) != NULL &&
               cJSON_AddStringToObject(root, "tts", tts_mode_name(cfg->tts_mode)) != NULL &&
               cJSON_AddBoolToObject(root, "tts_key_set", cfg->tts_key[0] != '\0') != NULL &&
               cJSON_AddStringToObject(root, "tts_model", cfg->tts_model) != NULL &&
@@ -261,6 +270,8 @@ bool hk_console_command(const char *cmd, const char *val, const char **res_out)
             res = "error: bad value";
         } else if (strcmp(val, "gemini") == 0) {
             res = map_err(hk_voice_config_set_stt_mode(HK_STT_GEMINI));
+        } else if (strcmp(val, "local") == 0) {
+            res = map_err(hk_voice_config_set_stt_mode(HK_STT_LOCAL));
         } else if (strcmp(val, "muse") == 0) {
             res = map_err(hk_voice_config_set_stt_mode(HK_STT_MUSE));
         } else {
@@ -270,11 +281,13 @@ bool hk_console_command(const char *cmd, const char *val, const char **res_out)
         res = val ? map_err(hk_voice_config_set_stt_key(val)) : "error: bad value";
     } else if (strcmp(cmd, "voice.stt_model") == 0) {
         res = val ? map_err(hk_voice_config_set_stt_model(val)) : "error: bad value";
+    } else if (strcmp(cmd, "voice.stt_url") == 0) {
+        res = val ? map_err(hk_voice_config_set_stt_url(val)) : "error: bad value";
     } else if (strcmp(cmd, "voice.tts") == 0) {
         if (!val) {
             res = "error: bad value";
-        } else if (strcmp(val, "fish") == 0) {
-            res = map_err(hk_voice_config_set_tts_mode(HK_TTS_FISH));
+        } else if (strcmp(val, "gemini") == 0) {
+            res = map_err(hk_voice_config_set_tts_mode(HK_TTS_GEMINI));
         } else if (strcmp(val, "azure") == 0) {
             res = map_err(hk_voice_config_set_tts_mode(HK_TTS_AZURE));
         } else if (strcmp(val, "relay") == 0) {

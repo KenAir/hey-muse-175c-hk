@@ -373,88 +373,443 @@ size_t hk_tts_strip_id3v2(const uint8_t *buf, size_t len, size_t *skip_remaining
     return 0;
 }
 
-static const char *fish_tone_prefix(const char *tone, double *temp_out)
+static bool voice_name_valid(const char *s);
+
+static const char *gemini_tone_hint(const char *tone)
 {
     if (tone && strcmp(tone, "cheerful") == 0) {
-        *temp_out = 0.85;
-        return "[cheerful] ";
+        return "語氣開心活潑";
     }
     if (tone && strcmp(tone, "excited") == 0) {
-        *temp_out = 0.85;
-        return "[excited] ";
+        return "語氣熱情雀躍";
     }
     if (tone && strcmp(tone, "gentle") == 0) {
-        *temp_out = 0.6;
-        return "[gentle] ";
+        return "語氣溫柔親切";
     }
     if (tone && strcmp(tone, "whisper") == 0) {
-        *temp_out = 0.6;
-        return "[whispering] ";
+        return "輕聲細語";
     }
-    *temp_out = 0.7;
+    return "語氣自然親切";
+}
+
+static const char *gemini_speed_hint(uint8_t spd)
+{
+    if (spd <= 85) {
+        return "、語速偏慢清晰";
+    }
+    if (spd >= 115) {
+        return "、語速稍快輕快";
+    }
     return "";
 }
 
-char *hk_tts_build_fish_body_ex(const char *text, const char *voice_id,
-                                uint8_t speed_pct, const char *tone)
+char *hk_tts_build_gemini_body_ex(const char *text, const char *voice_name,
+                                  uint8_t speed_pct, const char *tone)
 {
     if (!text || text[0] == '\0') {
         return NULL;
     }
     uint8_t spd = clamp_speed_pct(speed_pct);
-    double temp = 0.7;
-    const char *prefix = fish_tone_prefix(tone, &temp);
-    size_t prefix_len = strlen(prefix);
-    size_t text_len = strlen(text);
-    const char *send_text = text;
-    char *tagged = NULL;
+    const char *v = (voice_name && voice_name_valid(voice_name))
+                        ? voice_name
+                        : HK_GEMINI_TTS_DEFAULT_VOICE;
+    const char *tone_h = gemini_tone_hint(tone);
+    const char *spd_h = gemini_speed_hint(spd);
 
-    if (prefix_len > 0) {
-        tagged = (char *)fmt_alloc(prefix_len + text_len + 1);
-        if (!tagged) {
-            return NULL;
-        }
-        memcpy(tagged, prefix, prefix_len);
-        memcpy(tagged + prefix_len, text, text_len + 1);
-        send_text = tagged;
+    size_t prompt_cap = strlen(text) + 256U;
+    char *prompt = (char *)fmt_alloc(prompt_cap);
+    if (!prompt) {
+        return NULL;
+    }
+    int pn = snprintf(prompt, prompt_cap,
+                      "請以純正自然嘅香港廣東話（粵語，%s%s）逐字朗讀以下內容，唔好加任何額外開場白或解釋：\n%s",
+                      tone_h, spd_h, text);
+    if (pn <= 0 || (size_t)pn >= prompt_cap) {
+        fmt_free(prompt);
+        return NULL;
     }
 
     cJSON *root = cJSON_CreateObject();
-    if (!root) {
-        fmt_free(tagged);
-        return NULL;
-    }
-    cJSON *prosody = cJSON_CreateObject();
-    if (!prosody) {
+    cJSON *contents = cJSON_CreateArray();
+    cJSON *content0 = cJSON_CreateObject();
+    cJSON *parts = cJSON_CreateArray();
+    cJSON *part0 = cJSON_CreateObject();
+    cJSON *gen_cfg = cJSON_CreateObject();
+    cJSON *modalities = cJSON_CreateArray();
+    cJSON *speech_cfg = cJSON_CreateObject();
+    cJSON *voice_cfg = cJSON_CreateObject();
+    cJSON *prebuilt = cJSON_CreateObject();
+
+    if (!root || !contents || !content0 || !parts || !part0 ||
+        !gen_cfg || !modalities || !speech_cfg || !voice_cfg || !prebuilt) {
+        cJSON_Delete(prebuilt);
+        cJSON_Delete(voice_cfg);
+        cJSON_Delete(speech_cfg);
+        cJSON_Delete(modalities);
+        cJSON_Delete(gen_cfg);
+        cJSON_Delete(part0);
+        cJSON_Delete(parts);
+        cJSON_Delete(content0);
+        cJSON_Delete(contents);
         cJSON_Delete(root);
-        fmt_free(tagged);
+        fmt_free(prompt);
         return NULL;
     }
 
-    bool ok = cJSON_AddStringToObject(root, "text", send_text) != NULL &&
-              cJSON_AddStringToObject(root, "format", "mp3") != NULL &&
-              cJSON_AddNumberToObject(root, "mp3_bitrate", 64) != NULL &&
-              cJSON_AddStringToObject(root, "latency", "low") != NULL &&
-              cJSON_AddNumberToObject(root, "temperature", temp) != NULL &&
-              cJSON_AddNumberToObject(prosody, "speed", (double)spd / 100.0) != NULL;
-    if (ok && voice_id && voice_id[0] != '\0') {
-        ok = cJSON_AddStringToObject(root, "reference_id", voice_id) != NULL;
-    }
-    if (!ok || !cJSON_AddItemToObject(root, "prosody", prosody)) {
-        cJSON_Delete(prosody);
+    cJSON *mod_audio = cJSON_CreateString("AUDIO");
+    bool ok = mod_audio != NULL &&
+              cJSON_AddStringToObject(part0, "text", prompt) != NULL &&
+              cJSON_AddStringToObject(prebuilt, "voiceName", v) != NULL;
+    fmt_free(prompt);
+    if (!ok) {
+        cJSON_Delete(mod_audio);
+        cJSON_Delete(prebuilt);
+        cJSON_Delete(voice_cfg);
+        cJSON_Delete(speech_cfg);
+        cJSON_Delete(modalities);
+        cJSON_Delete(gen_cfg);
+        cJSON_Delete(part0);
+        cJSON_Delete(parts);
+        cJSON_Delete(content0);
+        cJSON_Delete(contents);
         cJSON_Delete(root);
-        fmt_free(tagged);
         return NULL;
     }
-    fmt_free(tagged);
+
+    cJSON_AddItemToArray(parts, part0);
+    cJSON_AddItemToObject(content0, "parts", parts);
+    cJSON_AddItemToArray(contents, content0);
+    cJSON_AddItemToObject(root, "contents", contents);
+
+    cJSON_AddItemToArray(modalities, mod_audio);
+    cJSON_AddItemToObject(gen_cfg, "responseModalities", modalities);
+    cJSON_AddItemToObject(voice_cfg, "prebuiltVoiceConfig", prebuilt);
+    cJSON_AddItemToObject(speech_cfg, "voiceConfig", voice_cfg);
+    cJSON_AddItemToObject(gen_cfg, "speechConfig", speech_cfg);
+    cJSON_AddItemToObject(root, "generationConfig", gen_cfg);
+
     char *json = cJSON_PrintUnformatted(root);
     cJSON_Delete(root);
     return json;
 }
 
-char *hk_tts_build_fish_body(const char *text, const char *voice_id)
+char *hk_tts_build_gemini_body(const char *text, const char *voice_name)
 {
-    return hk_tts_build_fish_body_ex(text, voice_id, 100, "neutral");
+    return hk_tts_build_gemini_body_ex(text, voice_name, 100, "neutral");
+}
+
+static void write_le16_tts(uint8_t *dst, uint16_t val)
+{
+    dst[0] = (uint8_t)(val & 0xFFU);
+    dst[1] = (uint8_t)((val >> 8) & 0xFFU);
+}
+
+static void write_le32_tts(uint8_t *dst, uint32_t val)
+{
+    dst[0] = (uint8_t)(val & 0xFFU);
+    dst[1] = (uint8_t)((val >> 8) & 0xFFU);
+    dst[2] = (uint8_t)((val >> 16) & 0xFFU);
+    dst[3] = (uint8_t)((val >> 24) & 0xFFU);
+}
+
+void hk_tts_write_stream_wav_header(uint8_t hdr[44], uint32_t sample_rate, uint16_t channels)
+{
+    if (!hdr) {
+        return;
+    }
+    if (channels < 1 || channels > 2) {
+        channels = 1;
+    }
+    uint16_t block_align = (uint16_t)(channels * 2U);
+    uint32_t byte_rate = sample_rate * (uint32_t)block_align;
+
+    memcpy(hdr + 0, "RIFF", 4);
+    write_le32_tts(hdr + 4, 0xFFFFFFFFU);
+    memcpy(hdr + 8, "WAVE", 4);
+    memcpy(hdr + 12, "fmt ", 4);
+    write_le32_tts(hdr + 16, 16U);
+    write_le16_tts(hdr + 20, 1U);         /* PCM */
+    write_le16_tts(hdr + 22, channels);
+    write_le32_tts(hdr + 24, sample_rate);
+    write_le32_tts(hdr + 28, byte_rate);
+    write_le16_tts(hdr + 32, block_align);
+    write_le16_tts(hdr + 34, 16U);        /* 16-bit LE */
+    memcpy(hdr + 36, "data", 4);
+    write_le32_tts(hdr + 40, 0xFFFFFFFFU);
+}
+
+enum {
+    GA_S_SCAN = 0,
+    GA_S_COLON = 1,
+    GA_S_QUOTE = 2,
+    GA_S_B64 = 3,
+};
+
+enum {
+    GA_E_SCAN = 0,
+    GA_E_COLON = 1,
+};
+
+static int b64_val(unsigned char c)
+{
+    if (c >= 'A' && c <= 'Z') {
+        return (int)(c - 'A');
+    }
+    if (c >= 'a' && c <= 'z') {
+        return 26 + (int)(c - 'a');
+    }
+    if (c >= '0' && c <= '9') {
+        return 52 + (int)(c - '0');
+    }
+    if (c == '+') {
+        return 62;
+    }
+    if (c == '/') {
+        return 63;
+    }
+    return -1;
+}
+
+void hk_tts_gemini_audio_init(hk_gemini_audio_t *st)
+{
+    if (!st) {
+        return;
+    }
+    memset(st, 0, sizeof(*st));
+}
+
+size_t hk_tts_gemini_audio_feed(hk_gemini_audio_t *st,
+                                const uint8_t *in, size_t in_len,
+                                uint8_t *out, size_t out_cap)
+{
+    if (!st || !in || in_len == 0 || (!out && out_cap > 0)) {
+        return 0;
+    }
+
+    static const char data_key[] = "\"data\"";
+    static const size_t data_key_len = sizeof(data_key) - 1;
+    static const char err_key[] = "\"error\"";
+    static const size_t err_key_len = sizeof(err_key) - 1;
+
+    size_t written = 0;
+
+    for (size_t i = 0; i < in_len; i++) {
+        unsigned char c = in[i];
+        bool in_b64 = (st->state == GA_S_B64);
+
+        switch (st->state) {
+        case GA_S_SCAN:
+            if (c == (unsigned char)data_key[st->match_pos]) {
+                st->match_pos++;
+                if (st->match_pos == data_key_len) {
+                    st->state = GA_S_COLON;
+                    st->match_pos = 0;
+                }
+            } else {
+                st->match_pos = (c == '"') ? 1U : 0U;
+            }
+            break;
+
+        case GA_S_COLON:
+            if (c == ':') {
+                st->state = GA_S_QUOTE;
+            } else if (!is_ascii_space(c)) {
+                st->state = GA_S_SCAN;
+                st->match_pos = (c == '"') ? 1U : 0U;
+            }
+            break;
+
+        case GA_S_QUOTE:
+            if (c == '"') {
+                st->state = GA_S_B64;
+                st->escaped = false;
+                st->b64_acc = 0;
+                st->b64_count = 0;
+            } else if (!is_ascii_space(c)) {
+                st->state = GA_S_SCAN;
+                st->match_pos = (c == '"') ? 1U : 0U;
+            }
+            break;
+
+        case GA_S_B64:
+        default:
+            if (st->escaped) {
+                st->escaped = false;
+            } else if (c == '\\') {
+                st->escaped = true;
+            } else if (c == '"') {
+                st->state = GA_S_SCAN;
+                st->match_pos = 0;
+                st->b64_acc = 0;
+                st->b64_count = 0;
+                st->escaped = false;
+            } else if (c == '=') {
+                if (st->b64_count == 2) {
+                    if (written < out_cap) {
+                        out[written++] = (uint8_t)((st->b64_acc >> 4) & 0xFFU);
+                    }
+                    st->b64_acc = 0;
+                    st->b64_count = 0;
+                } else if (st->b64_count == 3) {
+                    if (written < out_cap) {
+                        out[written++] = (uint8_t)((st->b64_acc >> 10) & 0xFFU);
+                    }
+                    if (written < out_cap) {
+                        out[written++] = (uint8_t)((st->b64_acc >> 2) & 0xFFU);
+                    }
+                    st->b64_acc = 0;
+                    st->b64_count = 0;
+                }
+            } else {
+                int v = b64_val(c);
+                if (v >= 0) {
+                    st->b64_acc = (st->b64_acc << 6) | (uint32_t)v;
+                    st->b64_count++;
+                    if (st->b64_count == 4) {
+                        if (written < out_cap) {
+                            out[written++] = (uint8_t)((st->b64_acc >> 16) & 0xFFU);
+                        }
+                        if (written < out_cap) {
+                            out[written++] = (uint8_t)((st->b64_acc >> 8) & 0xFFU);
+                        }
+                        if (written < out_cap) {
+                            out[written++] = (uint8_t)(st->b64_acc & 0xFFU);
+                        }
+                        st->b64_acc = 0;
+                        st->b64_count = 0;
+                    }
+                }
+            }
+            break;
+        }
+
+        if (in_b64 || st->api_error) {
+            continue;
+        }
+
+        switch (st->err_state) {
+        case GA_E_SCAN:
+            if (c == (unsigned char)err_key[st->err_match_pos]) {
+                st->err_match_pos++;
+                if (st->err_match_pos == err_key_len) {
+                    st->err_state = GA_E_COLON;
+                    st->err_match_pos = 0;
+                }
+            } else {
+                st->err_match_pos = (c == '"') ? 1U : 0U;
+            }
+            break;
+
+        case GA_E_COLON:
+        default:
+            if (c == ':') {
+                st->api_error = true;
+                st->err_state = GA_E_SCAN;
+                st->err_match_pos = 0;
+            } else if (!is_ascii_space(c)) {
+                st->err_state = GA_E_SCAN;
+                st->err_match_pos = (c == '"') ? 1U : 0U;
+            }
+            break;
+        }
+    }
+
+    return written;
+}
+
+enum {
+    WS_PROBE = 0,
+    WS_CHUNK_HDR = 1,
+    WS_SKIP = 2,
+    WS_PASSTHROUGH = 3,
+};
+
+void hk_tts_wav_strip_init(hk_wav_strip_t *st)
+{
+    if (!st) {
+        return;
+    }
+    memset(st, 0, sizeof(*st));
+}
+
+size_t hk_tts_wav_strip_feed(hk_wav_strip_t *st,
+                             const uint8_t *in, size_t in_len,
+                             uint8_t *out, size_t out_cap)
+{
+    if (!st || !in || in_len == 0 || (!out && out_cap > 0)) {
+        return 0;
+    }
+    size_t written = 0;
+    size_t i = 0;
+
+    while (i < in_len) {
+        if (st->state == WS_PASSTHROUGH) {
+            size_t rem = in_len - i;
+            size_t avail = out_cap - written;
+            size_t copy = rem < avail ? rem : avail;
+            if (copy > 0) {
+                memcpy(out + written, in + i, copy);
+                written += copy;
+            }
+            break;
+        }
+        if (st->state == WS_PROBE) {
+            st->buf[st->buf_len++] = in[i++];
+            bool prefix_ok =
+                (st->buf_len == 1 && st->buf[0] == 'R') ||
+                (st->buf_len == 2 && st->buf[0] == 'R' && st->buf[1] == 'I') ||
+                (st->buf_len == 3 && memcmp(st->buf, "RIF", 3) == 0) ||
+                (st->buf_len >= 4 && st->buf_len <= 8 && memcmp(st->buf, "RIFF", 4) == 0) ||
+                (st->buf_len == 9 && memcmp(st->buf, "RIFF", 4) == 0 && st->buf[8] == 'W') ||
+                (st->buf_len == 10 && memcmp(st->buf, "RIFF", 4) == 0 && memcmp(st->buf + 8, "WA", 2) == 0) ||
+                (st->buf_len == 11 && memcmp(st->buf, "RIFF", 4) == 0 && memcmp(st->buf + 8, "WAV", 3) == 0) ||
+                (st->buf_len == 12 && memcmp(st->buf, "RIFF", 4) == 0 && memcmp(st->buf + 8, "WAVE", 4) == 0);
+            if (!prefix_ok) {
+                size_t copy = st->buf_len;
+                if (copy > out_cap - written) {
+                    copy = out_cap - written;
+                }
+                if (copy > 0) {
+                    memcpy(out + written, st->buf, copy);
+                    written += copy;
+                }
+                st->buf_len = 0;
+                st->state = WS_PASSTHROUGH;
+            } else if (st->buf_len == 12) {
+                st->buf_len = 0;
+                st->state = WS_CHUNK_HDR;
+            }
+        } else if (st->state == WS_CHUNK_HDR) {
+            st->buf[st->buf_len++] = in[i++];
+            if (st->buf_len == 8) {
+                uint32_t csz = (uint32_t)st->buf[4] |
+                               ((uint32_t)st->buf[5] << 8) |
+                               ((uint32_t)st->buf[6] << 16) |
+                               ((uint32_t)st->buf[7] << 24);
+                if (memcmp(st->buf, "data", 4) == 0) {
+                    st->buf_len = 0;
+                    st->state = WS_PASSTHROUGH;
+                } else if (csz > 4096U) {
+                    st->buf_len = 0;
+                    st->state = WS_PASSTHROUGH;
+                } else {
+                    st->skip_rem = (size_t)csz + ((csz & 1U) ? 1U : 0U);
+                    st->buf_len = 0;
+                    st->state = (st->skip_rem > 0) ? WS_SKIP : WS_CHUNK_HDR;
+                }
+            }
+        } else if (st->state == WS_SKIP) {
+            size_t rem = in_len - i;
+            size_t skip = rem < st->skip_rem ? rem : st->skip_rem;
+            i += skip;
+            st->skip_rem -= skip;
+            if (st->skip_rem == 0) {
+                st->state = WS_CHUNK_HDR;
+            }
+        }
+    }
+
+    return written;
 }
 
 static bool voice_name_valid(const char *s)

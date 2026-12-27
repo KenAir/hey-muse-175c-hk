@@ -375,18 +375,21 @@ limitations under the License.
             <select id="voice-stt">
               <option value="muse" selected data-i18n="voice.sttMuse">Muse 原生辨識（預設，無須 API Key）</option>
               <option value="gemini" data-i18n="voice.sttGemini">Gemini 廣東話（選填，需 API Key）</option>
+              <option value="local" data-i18n="voice.sttLocal">本地 AI（Strata / LM Studio / Ollama / Whisper）</option>
             </select>
-            <p class="note" data-i18n="voice.sttNote">Muse 原生廣東話辨識已經準確，無須填寫 API Key；如需額外自訂辨識模型才改用 Gemini。</p>
+            <p class="note" data-i18n="voice.sttNote">Muse 原生廣東話辨識已經準確，無須填寫 API Key；亦可切換至 Gemini 或區網內的本地 AI（Strata / LM Studio / Ollama / Whisper）。</p>
 
-            <div class="voice-group" id="voice-stt-gemini-fields" hidden>
-              <label class="field" for="voice-stt-key" data-i18n="voice.sttKeyLabel">Gemini API Key</label>
+            <div class="voice-group" id="voice-stt-key-row" hidden>
+              <label class="field" id="voice-stt-key-label" for="voice-stt-key" data-i18n="voice.sttKeyLabel">Gemini API Key</label>
               <div class="secret-row">
                 <input id="voice-stt-key" type="password" autocomplete="off" spellcheck="false">
                 <button id="voice-stt-key-toggle" class="button secondary small" type="button" data-i18n="voice.showKey">顯示</button>
               </div>
-              <p class="note" data-i18n="voice.sttKeyNote">留空會保留裝置內已儲存的金鑰，唔會覆寫。</p>
+              <p class="note" id="voice-stt-key-note" data-i18n="voice.sttKeyNote">留空會保留裝置內已儲存的金鑰，唔會覆寫。</p>
               <label class="checkbox"><input type="checkbox" id="voice-stt-key-clear"> <span data-i18n="voice.clearSavedKey">清除裝置內已儲存的金鑰</span></label>
+            </div>
 
+            <div class="voice-group" id="voice-stt-gemini-fields" hidden>
               <label class="field" for="voice-stt-model" data-i18n="voice.sttModelLabel">Gemini 模型</label>
               <select id="voice-stt-model">
                 <option value="gemini-2.5-flash-lite">gemini-2.5-flash-lite</option>
@@ -396,12 +399,28 @@ limitations under the License.
               <label class="checkbox"><input type="checkbox" id="voice-hint" checked> <span data-i18n="voice.hintLabel">加強香港廣東話口語辨識提示</span></label>
             </div>
 
+            <div class="voice-group" id="voice-stt-local-fields" hidden>
+              <label class="field" data-i18n="voice.localPresetsLabel">一鍵填入本地 AI 範本</label>
+              <div class="button-row">
+                <button class="button secondary small" type="button" data-local-stt-preset="strata" data-i18n="voice.localPreset.strata">Strata 本地 (:8080)</button>
+                <button class="button secondary small" type="button" data-local-stt-preset="lmstudio" data-i18n="voice.localPreset.lmstudio">LM Studio 本地 (:1234)</button>
+                <button class="button secondary small" type="button" data-local-stt-preset="ollama" data-i18n="voice.localPreset.ollama">Ollama 本地 (:11434)</button>
+                <button class="button secondary small" type="button" data-local-stt-preset="whisper" data-i18n="voice.localPreset.whisper">Whisper 本地 (:8000)</button>
+              </div>
+              <label class="field" for="voice-stt-url" data-i18n="voice.sttUrlLabel">本地 AI STT 端點網址</label>
+              <input id="voice-stt-url" type="url" placeholder="http://192.168.1.100:8080/v1/chat/completions" autocomplete="off" spellcheck="false">
+              <p class="note" data-i18n="voice.sttUrlNote">自動識別 /v1/audio/transcriptions（Whisper / Speaches / LocalAI）及 /v1/chat/completions（Strata / LM Studio / Ollama 多模態音訊）；請填入電腦區網 IPv4，裝置與電腦須連同一 Wi-Fi。</p>
+              <label class="field" for="voice-stt-local-model" data-i18n="voice.sttLocalModelLabel">本地 AI 模型名稱</label>
+              <input id="voice-stt-local-model" type="text" value="whisper-1" placeholder="whisper-1 / qwen3.8-flash-next-iq3_s" autocomplete="off" spellcheck="false">
+            </div>
+
             <label class="field" for="voice-tts" data-i18n="voice.ttsLabel">廣東話發聲引擎（TTS）</label>
             <select id="voice-tts">
               <option value="edge_cf" selected data-i18n="voice.ttsEdgeCf">Cloudflare Edge TTS（免費・免信用卡・工作坊推薦）</option>
               <option value="minimax" data-i18n="voice.ttsMinimax">MiniMax Global（推薦，極自然廣東話）</option>
+              <option value="gemini" data-i18n="voice.ttsGemini">Google Gemini 廣東話標準 API（2.5 Flash / Pro TTS）</option>
               <option value="azure" data-i18n="voice.ttsAzure">Azure Speech（免費 F0・每月 50 萬字）</option>
-              <option value="fish" data-i18n="voice.ttsFish">Fish Audio（免費 s3-pro-free / 自訂聲模）</option>
+              <option value="local_ai" data-i18n="voice.ttsLocalAi">本地 AI（Strata / LM Studio / Ollama / Kokoro 等）</option>
               <option value="relay" data-i18n="voice.ttsRelay">OpenAI 相容 / 自訂中繼（進階）</option>
               <option value="off" data-i18n="voice.ttsOff">關閉（純字幕）</option>
             </select>
@@ -412,7 +431,7 @@ limitations under the License.
                 <input id="voice-tts-key" type="password" autocomplete="off" spellcheck="false">
                 <button id="voice-tts-key-toggle" class="button secondary small" type="button" data-i18n="voice.showKey">顯示</button>
               </div>
-              <p class="note" id="voice-tts-key-note" data-i18n="voice.ttsKeyNoteOptional">選填密碼／API Key：若 Worker 或自訂 Relay 無設密碼可留空；留空亦會保留裝置內已儲存的金鑰。</p>
+              <p class="note" id="voice-tts-key-note" data-i18n="voice.ttsKeyNoteOptional">選填密碼／API Key：若本地 AI、Worker 或自訂 Relay 無設密碼可留空；留空亦會保留裝置內已儲存的金鑰。</p>
               <label class="checkbox"><input type="checkbox" id="voice-tts-key-clear"> <span data-i18n="voice.clearSavedKey">清除裝置內已儲存的金鑰</span></label>
             </div>
             <p class="warning" id="voice-tts-switch-warn" hidden data-i18n="voice.ttsSwitchWarn">你切換了發聲引擎，裝置只儲存一組共用金鑰，請重新貼上新引擎的 API Key／密碼！</p>
@@ -453,21 +472,51 @@ limitations under the License.
               <p class="note" data-i18n="voice.edgeUrlNote">已預填工作坊免費廣東話中繼網址；參加者只需於上方輸入現場密碼並選擇聲線即可（亦可改成你自己的 Worker 網址）。</p>
             </div>
 
-            <div class="voice-group" id="voice-tts-fish-fields" hidden>
-              <label class="field" for="voice-fish-model" data-i18n="voice.fishModelLabel">Fish 模型</label>
-              <select id="voice-fish-model">
-                <option value="s3-pro-free" data-i18n="voice.fish.model.s3free">s3-pro-free（免費額度）</option>
-                <option value="s3-pro" selected data-i18n="voice.fish.model.s3">s3-pro（付費低延遲）</option>
-                <option value="s2-pro" data-i18n="voice.fish.model.s2">s2-pro（舊版）</option>
-                <option value="s1" data-i18n="voice.fish.model.s1">s1（精簡版）</option>
-                <option value="__custom__" data-i18n="voice.fishModelCustomOption">自訂模型名稱…</option>
+            <div class="voice-group" id="voice-tts-gemini-fields" hidden>
+              <label class="field" for="voice-gemini-model" data-i18n="voice.geminiModelLabel">Gemini TTS 模型</label>
+              <select id="voice-gemini-model">
+                <option value="gemini-2.5-flash-preview-tts" selected data-i18n="voice.gemini.model.flash">gemini-2.5-flash-preview-tts（推薦，快速低延遲）</option>
+                <option value="gemini-2.5-pro-preview-tts" data-i18n="voice.gemini.model.pro">gemini-2.5-pro-preview-tts（高表現力，稍慢）</option>
+                <option value="__custom__" data-i18n="voice.geminiModelCustomOption">自訂模型名稱…</option>
               </select>
-              <div id="voice-fish-model-custom-row" hidden>
-                <label class="field" for="voice-fish-model-custom" data-i18n="voice.fishModelCustomLabel">自訂 Fish 模型名稱</label>
-                <input id="voice-fish-model-custom" type="text" autocomplete="off" spellcheck="false">
+              <div id="voice-gemini-model-custom-row" hidden>
+                <label class="field" for="voice-gemini-model-custom" data-i18n="voice.geminiModelCustomLabel">自訂 Gemini TTS 模型</label>
+                <input id="voice-gemini-model-custom" type="text" autocomplete="off" spellcheck="false">
               </div>
-              <label class="field" for="voice-tts-fish-voice" data-i18n="voice.fishVoiceLabel">Fish Reference ID（選填）</label>
-              <input id="voice-tts-fish-voice" type="text" autocomplete="off" spellcheck="false">
+              <label class="field" for="voice-gemini-voice" data-i18n="voice.geminiVoiceLabel">Gemini 廣東話聲線</label>
+              <select id="voice-gemini-voice">
+                <option value="Aoede" selected data-i18n="voice.gemini.voice.aoede">Aoede（自然輕快女聲・推薦）</option>
+                <option value="Zephyr" data-i18n="voice.gemini.voice.zephyr">Zephyr（活潑明亮女聲）</option>
+                <option value="Kore" data-i18n="voice.gemini.voice.kore">Kore（清晰穩重女聲）</option>
+                <option value="Leda" data-i18n="voice.gemini.voice.leda">Leda（年輕溫柔女聲）</option>
+                <option value="Puck" data-i18n="voice.gemini.voice.puck">Puck（輕鬆活潑男聲）</option>
+                <option value="Charon" data-i18n="voice.gemini.voice.charon">Charon（沉穩資訊男聲）</option>
+                <option value="Fenrir" data-i18n="voice.gemini.voice.fenrir">Fenrir（熱情明朗男聲）</option>
+                <option value="Orus" data-i18n="voice.gemini.voice.orus">Orus（專業清晰男聲）</option>
+                <option value="__custom__" data-i18n="voice.geminiVoiceCustomOption">自訂聲線名稱…</option>
+              </select>
+              <div id="voice-gemini-voice-custom-row" hidden>
+                <label class="field" for="voice-gemini-voice-custom" data-i18n="voice.geminiVoiceCustomLabel">自訂 Gemini Voice 名稱</label>
+                <input id="voice-gemini-voice-custom" type="text" autocomplete="off" spellcheck="false">
+              </div>
+              <p class="note" data-i18n="voice.geminiHint">使用 Google AI Studio 標準 API Key（generativelanguage.googleapis.com），韌體自動附加純正香港廣東話朗讀指令並直接解碼 24 kHz 音訊。</p>
+            </div>
+
+            <div class="voice-group" id="voice-tts-local-fields" hidden>
+              <label class="field" data-i18n="voice.localPresetsLabel">一鍵填入本地 AI 範本</label>
+              <div class="button-row">
+                <button class="button secondary small" type="button" data-local-tts-preset="strata" data-i18n="voice.localPreset.strata">Strata 本地 (:8080)</button>
+                <button class="button secondary small" type="button" data-local-tts-preset="lmstudio" data-i18n="voice.localPreset.lmstudio">LM Studio 本地 (:1234)</button>
+                <button class="button secondary small" type="button" data-local-tts-preset="ollama" data-i18n="voice.localPreset.ollama">Ollama 本地 (:11434)</button>
+                <button class="button secondary small" type="button" data-local-tts-preset="kokoro" data-i18n="voice.localPreset.kokoro">Kokoro 本地 (:8880)</button>
+              </div>
+              <label class="field" for="voice-local-tts-url" data-i18n="voice.localTtsUrlLabel">本地 AI TTS 端點網址</label>
+              <input id="voice-local-tts-url" type="url" placeholder="http://192.168.1.100:8080/v1/audio/speech" autocomplete="off" spellcheck="false">
+              <p class="note" data-i18n="voice.localTtsUrlNote">支援 OpenAI 相容 /v1/audio/speech 端點（自動解碼 MP3 及 WAV/PCM，免 Key 可留空）；請填寫電腦區網 IPv4。</p>
+              <label class="field" for="voice-local-tts-model" data-i18n="voice.localTtsModelLabel">本地 AI TTS 模型</label>
+              <input id="voice-local-tts-model" type="text" value="tts-1" autocomplete="off" spellcheck="false">
+              <label class="field" for="voice-local-tts-voice" data-i18n="voice.localTtsVoiceLabel">本地 AI 聲線 ID（選填）</label>
+              <input id="voice-local-tts-voice" type="text" placeholder="zh-HK-HiuGaaiNeural / alloy" autocomplete="off" spellcheck="false">
             </div>
 
             <div class="voice-group" id="voice-tts-azure-fields" hidden>
@@ -515,7 +564,7 @@ limitations under the License.
             </div>
 
             <div class="voice-group" id="voice-tts-tone-row" hidden>
-              <label class="field" for="voice-tts-tone" data-i18n="voice.toneLabel">語氣風格（MiniMax / Fish Audio）</label>
+              <label class="field" for="voice-tts-tone" data-i18n="voice.toneLabel">語氣風格（MiniMax / Gemini）</label>
               <select id="voice-tts-tone">
                 <option value="neutral" data-i18n="voice.tone.neutral">自然預設（neutral）</option>
                 <option value="cheerful" data-i18n="voice.tone.cheerful">開心活潑（cheerful）</option>
@@ -631,8 +680,8 @@ limitations under the License.
             <div class="avatar-panel" id="avatar-pet-panel" role="tabpanel" aria-labelledby="avatar-tab-pet">
               <label class="field" for="avatar-pet" data-i18n="avatar.petLabel">選擇寵物</label>
               <select id="avatar-pet">
-                <option value="panda" selected data-i18n="avatar.pet.panda">熊貓 BB（大熊貓寶寶）</option>
-                <option value="red_panda" data-i18n="avatar.pet.red_panda">小熊貓（九節狼）</option>
+                <option value="panda" selected data-i18n="avatar.pet.panda">熊貓 BB</option>
+                <option value="red_panda" data-i18n="avatar.pet.red_panda">小熊貓</option>
                 <option value="cat" data-i18n="avatar.pet.cat">經典小貓</option>
                 <option value="shiba" data-i18n="avatar.pet.shiba">柴犬阿柴</option>
                 <option value="astronaut" data-i18n="avatar.pet.astronaut">小太空人</option>

@@ -261,6 +261,21 @@ static void test_parse_response(void)
         assert(hk_stt_parse_gemini_response(bad_json[i], out, sizeof(out)) == false);
         assert(out[0] == '\0');
     }
+
+    /* Local AI OpenAI-compatible STT: chat/completions detection & response parsing. */
+    assert(hk_stt_url_is_chat_completions("http://192.168.1.100:8080/v1/chat/completions") == true);
+    assert(hk_stt_url_is_chat_completions("http://192.168.1.100:1234/v1/CHAT/COMPLETIONS") == true);
+    assert(hk_stt_url_is_chat_completions("http://192.168.1.100:8000/v1/audio/transcriptions") == false);
+    assert(hk_stt_url_is_chat_completions(NULL) == false);
+
+    assert(hk_stt_parse_openai_response("{\"text\":\"  搭九巴去旺角  \\n\"}", out, sizeof(out)) == true);
+    assert(strcmp(out, "搭九巴去旺角") == 0);
+    assert(hk_stt_parse_openai_response(
+               "{\"choices\":[{\"message\":{\"content\":\"<think>內心思考</think>  聽日天氣點呀？ \"}}]}",
+               out, sizeof(out)) == true);
+    assert(strcmp(out, "聽日天氣點呀？") == 0);
+    assert(hk_stt_parse_openai_response("{\"error\":{\"message\":\"bad\"}}", out, sizeof(out)) == false);
+    assert(hk_stt_parse_openai_response("{\"text\":\"   \"}", out, sizeof(out)) == false);
 }
 
 static void test_provider_state_machine(void)
@@ -288,8 +303,17 @@ static void test_provider_state_machine(void)
     assert(p->begin() == false);
     assert(p->state() == MUSE_STT_IDLE);
 
+    /* Local AI STT works with private LAN URL even without an API key. */
+    assert(hk_voice_config_set_stt_mode(HK_STT_LOCAL) == 0);
+    assert(hk_voice_config_set_stt_key("") == 0);
+    assert(hk_voice_config_set_stt_url("") == 0);
+    assert(p->enabled() == false);
+    assert(hk_voice_config_set_stt_url("http://192.168.1.100:8080/v1/chat/completions") == 0);
+    assert(p->enabled() == true);
+
     /* Enable Gemini with invalid model -> disabled. */
     assert(hk_voice_config_set_stt_mode(HK_STT_GEMINI) == 0);
+    assert(hk_voice_config_set_stt_key("gem-test-dummy-0001") == 0);
     assert(hk_voice_config_set_stt_model("../evil") == 0);
     assert(p->enabled() == false);
     assert(p->begin() == false);

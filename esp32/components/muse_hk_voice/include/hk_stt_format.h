@@ -55,6 +55,18 @@ bool hk_stt_parse_gemini_response(const char *json, char *out, size_t cap);
  * rejecting "..", leading '.', path/query characters, and truncation. */
 bool hk_stt_build_gemini_url(const char *model, char *out, size_t cap);
 
+/* Returns true when `url` targets an OpenAI-compatible Chat Completions
+ * endpoint (contains "/chat/completions", case-insensitive) such as Strata,
+ * LM Studio, or Ollama multimodal audio servers. */
+bool hk_stt_url_is_chat_completions(const char *url);
+
+/* Parses an OpenAI-compatible STT response from either:
+ *   - /v1/audio/transcriptions: {"text": "..."}
+ *   - /v1/chat/completions:     {"choices":[{"message":{"content":"..."}}]}
+ * Strips any leading <think>...</think> reasoning block and trims ASCII
+ * whitespace. Returns false on error/empty/overflow. */
+bool hk_stt_parse_openai_response(const char *json, char *out, size_t cap);
+
 #ifdef __cplusplus
 }
 #endif

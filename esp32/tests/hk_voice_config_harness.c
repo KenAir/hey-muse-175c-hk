@@ -85,9 +85,10 @@ static void test_defaults_and_roundtrip(void)
     assert(cfg.stt_mode == HK_STT_MUSE);
     assert(strcmp(cfg.stt_model, HK_STT_DEFAULT_MODEL) == 0);
     assert(cfg.stt_key[0] == '\0');
-    assert(cfg.tts_mode == HK_TTS_FISH);
-    assert(strcmp(cfg.tts_model, HK_FISH_DEFAULT_MODEL) == 0);
-    assert(strcmp(cfg.tts_voice, HK_FISH_DEFAULT_VOICE_ID) == 0);
+    assert(cfg.stt_url[0] == '\0');
+    assert(cfg.tts_mode == HK_TTS_GEMINI);
+    assert(strcmp(cfg.tts_model, HK_GEMINI_TTS_DEFAULT_MODEL) == 0);
+    assert(strcmp(cfg.tts_voice, HK_GEMINI_TTS_DEFAULT_VOICE) == 0);
     assert(strcmp(cfg.tts_region, HK_AZURE_DEFAULT_REGION) == 0);
     assert(cfg.tts_key[0] == '\0');
     assert(cfg.tts_url[0] == '\0');
@@ -99,9 +100,10 @@ static void test_defaults_and_roundtrip(void)
 
     assert(hk_voice_config_set_ui_zh_hk(false) == ESP_OK);
     assert(s_lang_cb_calls == 1 && s_lang_cb_val == false && s_lang_cb_seen_in_get == false);
-    assert(hk_voice_config_set_stt_mode(HK_STT_GEMINI) == ESP_OK);
+    assert(hk_voice_config_set_stt_mode(HK_STT_LOCAL) == ESP_OK);
     assert(hk_voice_config_set_stt_key("demo_stt_alpha_9911") == ESP_OK);
     assert(hk_voice_config_set_stt_model("gemini-2.5-flash") == ESP_OK);
+    assert(hk_voice_config_set_stt_url("http://192.168.1.50:8080/v1/chat/completions") == ESP_OK);
     assert(hk_voice_config_set_tts_mode(HK_TTS_RELAY) == ESP_OK);
     assert(hk_voice_config_set_tts_key("demo_tts_beta_8822") == ESP_OK);
     assert(hk_voice_config_set_tts_model("tts-1-hd") == ESP_OK);
@@ -112,15 +114,16 @@ static void test_defaults_and_roundtrip(void)
     assert(hk_voice_config_set_tts_pitch(-10) == ESP_OK);
     assert(hk_voice_config_set_tts_tone("gentle") == ESP_OK);
     assert(hk_voice_config_set_hint(false) == ESP_OK);
-    assert(hk_fake_nvs_commit_count() == 14);
+    assert(hk_fake_nvs_commit_count() == 15);
 
     /* Simulate reboot: re-init reads all committed fields from fake NVS. */
     assert(hk_voice_config_init() == ESP_OK);
     hk_voice_config_get(&cfg);
     assert(cfg.ui_zh_hk == false);
-    assert(cfg.stt_mode == HK_STT_GEMINI);
+    assert(cfg.stt_mode == HK_STT_LOCAL);
     assert(strcmp(cfg.stt_key, "demo_stt_alpha_9911") == 0);
     assert(strcmp(cfg.stt_model, "gemini-2.5-flash") == 0);
+    assert(strcmp(cfg.stt_url, "http://192.168.1.50:8080/v1/chat/completions") == 0);
     assert(cfg.tts_mode == HK_TTS_RELAY);
     assert(strcmp(cfg.tts_key, "demo_tts_beta_8822") == 0);
     assert(strcmp(cfg.tts_model, "tts-1-hd") == 0);
@@ -172,7 +175,7 @@ static void test_nvs_failure_and_corrupt_seed(void)
     hk_voice_cfg_t cfg;
     hk_voice_config_get(&cfg);
     assert(cfg.ui_zh_hk == true);
-    assert(cfg.tts_mode == HK_TTS_FISH);
+    assert(cfg.tts_mode == HK_TTS_GEMINI);
     assert(cfg.stt_key[0] == '\0');
 
     /* Corrupt NVS values are rejected in favor of safe defaults. */
@@ -181,6 +184,7 @@ static void test_nvs_failure_and_corrupt_seed(void)
     hk_fake_nvs_seed_u8("hk_voice", "tts_mode", 99);
     hk_fake_nvs_seed_str("hk_voice", "stt_key", "bad\r\nX-Evil: 1");
     hk_fake_nvs_seed_str("hk_voice", "stt_model", "");
+    hk_fake_nvs_seed_str("hk_voice", "stt_url", "http://evil.com/stt");
     hk_fake_nvs_seed_str("hk_voice", "tts_region", "../bad");
     hk_fake_nvs_seed_str("hk_voice", "tts_url", "http://evil.com/tts");
     hk_fake_nvs_seed_u8("hk_voice", "tts_spd", 200);
@@ -189,9 +193,10 @@ static void test_nvs_failure_and_corrupt_seed(void)
     assert(hk_voice_config_init() == ESP_OK);
     hk_voice_config_get(&cfg);
     assert(cfg.stt_mode == HK_STT_MUSE);
-    assert(cfg.tts_mode == HK_TTS_FISH);
+    assert(cfg.tts_mode == HK_TTS_GEMINI);
     assert(cfg.stt_key[0] == '\0');
     assert(strcmp(cfg.stt_model, HK_STT_DEFAULT_MODEL) == 0);
+    assert(cfg.stt_url[0] == '\0');
     assert(strcmp(cfg.tts_region, HK_AZURE_DEFAULT_REGION) == 0);
     assert(cfg.tts_url[0] == '\0');
     assert(cfg.tts_speed == HK_TTS_SPEED_DEFAULT);
@@ -275,6 +280,12 @@ static void test_console_commands_and_status(void)
     assert(hk_console_command("ui_lang", "zh_hk", &res) && strcmp(res, "ok") == 0);
 
     assert(hk_console_command("voice.stt", "muse", &res) && strcmp(res, "ok") == 0);
+    assert(hk_console_command("voice.stt", "local", &res) && strcmp(res, "ok") == 0);
+    assert(hk_console_command("voice.stt_url", "http://192.168.1.100:8080/v1/chat/completions", &res) &&
+           strcmp(res, "ok") == 0);
+    assert(hk_console_command("voice.stt_url", "http://evil.com/stt", &res) &&
+           strcmp(res, "error: bad value") == 0);
+    assert(hk_console_command("voice.stt_url", "", &res) && strcmp(res, "ok") == 0);
     assert(hk_console_command("voice.stt", "bad", &res) && strcmp(res, "error: bad value") == 0);
     assert(hk_console_command("voice.stt", "gemini", &res) && strcmp(res, "ok") == 0);
 
@@ -297,10 +308,11 @@ static void test_console_commands_and_status(void)
 
     assert(hk_console_command("voice.tts", "relay", &res) && strcmp(res, "ok") == 0);
     assert(hk_console_command("voice.tts", "off", &res) && strcmp(res, "ok") == 0);
-    assert(hk_console_command("voice.tts", "fish", &res) && strcmp(res, "ok") == 0);
+    assert(hk_console_command("voice.tts", "fish", &res) && strcmp(res, "error: bad value") == 0);
+    assert(hk_console_command("voice.tts", "gemini", &res) && strcmp(res, "ok") == 0);
 
     assert(hk_console_command("voice.tts_key", tts_secret, &res) && strcmp(res, "ok") == 0);
-    assert(hk_console_command("voice.tts_model", "s3-pro", &res) && strcmp(res, "ok") == 0);
+    assert(hk_console_command("voice.tts_model", "gemini-2.5-flash-preview-tts", &res) && strcmp(res, "ok") == 0);
     assert(hk_console_command("voice.tts_voice", "voice\"with\\esc", &res) && strcmp(res, "ok") == 0);
     assert(hk_console_command("voice.tts_region", "us-east-1", &res) && strcmp(res, "ok") == 0);
     assert(hk_console_command("voice.tts_region", "", &res) && strcmp(res, "ok") == 0);

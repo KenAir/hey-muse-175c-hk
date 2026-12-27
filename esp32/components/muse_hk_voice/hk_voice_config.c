@@ -41,6 +41,7 @@ static const char *KEY_UI_ZH_HK = "ui_zh_hk";
 static const char *KEY_STT_MODE = "stt_mode";
 static const char *KEY_STT_KEY = "stt_key";
 static const char *KEY_STT_MODEL = "stt_model";
+static const char *KEY_STT_URL = "stt_url";
 static const char *KEY_TTS_MODE = "tts_mode";
 static const char *KEY_TTS_KEY = "tts_key";
 static const char *KEY_TTS_MODEL = "tts_model";
@@ -255,9 +256,10 @@ void hk_voice_config_defaults(hk_voice_cfg_t *out)
     out->ui_zh_hk = true;
     out->stt_mode = HK_STT_MUSE;
     copy_str(out->stt_model, sizeof(out->stt_model), HK_STT_DEFAULT_MODEL);
-    out->tts_mode = HK_TTS_FISH;
-    copy_str(out->tts_model, sizeof(out->tts_model), HK_FISH_DEFAULT_MODEL);
-    copy_str(out->tts_voice, sizeof(out->tts_voice), HK_FISH_DEFAULT_VOICE_ID);
+    out->stt_url[0] = '\0';
+    out->tts_mode = HK_TTS_GEMINI;
+    copy_str(out->tts_model, sizeof(out->tts_model), HK_GEMINI_TTS_DEFAULT_MODEL);
+    copy_str(out->tts_voice, sizeof(out->tts_voice), HK_GEMINI_TTS_DEFAULT_VOICE);
     copy_str(out->tts_region, sizeof(out->tts_region), HK_AZURE_DEFAULT_REGION);
     out->tts_url[0] = '\0';
     out->tts_speed = HK_TTS_SPEED_DEFAULT;
@@ -441,7 +443,7 @@ esp_err_t hk_voice_config_init(void)
         }
 
         nvs_load_u8(h, KEY_STT_MODE, &u8, &ok);
-        if (ok && (u8 == HK_STT_MUSE || u8 == HK_STT_GEMINI)) {
+        if (ok && u8 <= HK_STT_LOCAL) {
             cfg->stt_mode = (hk_stt_mode_t)u8;
         }
 
@@ -452,6 +454,10 @@ esp_err_t hk_voice_config_init(void)
         if (nvs_load_str(h, KEY_STT_MODEL, tmp, HK_MODEL_MAX + 1) && tmp[0] != '\0' &&
             hk_voice_token_safe(tmp, HK_MODEL_MAX)) {
             copy_str(cfg->stt_model, sizeof(cfg->stt_model), tmp);
+        }
+
+        if (nvs_load_str(h, KEY_STT_URL, tmp, HK_URL_MAX + 1) && hk_voice_url_allowed(tmp)) {
+            copy_str(cfg->stt_url, sizeof(cfg->stt_url), tmp);
         }
 
         nvs_load_u8(h, KEY_TTS_MODE, &u8, &ok);
@@ -537,7 +543,7 @@ void hk_voice_config_get(hk_voice_cfg_t *out)
 static bool cfg_tts_ready_locked(const hk_voice_cfg_t *cfg)
 {
     switch (cfg->tts_mode) {
-    case HK_TTS_FISH:
+    case HK_TTS_GEMINI:
     case HK_TTS_MINIMAX:
         return cfg->tts_key[0] != '\0';
     case HK_TTS_AZURE: {
@@ -570,7 +576,7 @@ void hk_voice_config_get_summary(hk_voice_summary_t *out)
     out->ui_zh_hk = true;
     out->stt_mode = HK_STT_MUSE;
     out->stt_key_set = false;
-    out->tts_mode = HK_TTS_FISH;
+    out->tts_mode = HK_TTS_GEMINI;
     out->tts_ready = false;
     if (!lock_take()) {
         return;
@@ -643,7 +649,7 @@ esp_err_t hk_voice_config_set_ui_zh_hk(bool zh_hk)
 
 esp_err_t hk_voice_config_set_stt_mode(hk_stt_mode_t mode)
 {
-    if ((int)mode != HK_STT_MUSE && (int)mode != HK_STT_GEMINI) {
+    if ((int)mode < HK_STT_MUSE || (int)mode > HK_STT_LOCAL) {
         return ESP_ERR_INVALID_ARG;
     }
     if (!lock_take()) {
@@ -669,6 +675,26 @@ esp_err_t hk_voice_config_set_stt_key(const char *key)
 esp_err_t hk_voice_config_set_stt_model(const char *model)
 {
     return set_str_field(KEY_STT_MODEL, s_cfg.stt_model, sizeof(s_cfg.stt_model), model, HK_MODEL_MAX, true);
+}
+
+esp_err_t hk_voice_config_set_stt_url(const char *url)
+{
+    if (!hk_voice_url_allowed(url)) {
+        return ESP_ERR_INVALID_ARG;
+    }
+    if (!lock_take()) {
+        return ESP_ERR_INVALID_STATE;
+    }
+    if (!s_inited) {
+        lock_give();
+        return ESP_ERR_INVALID_STATE;
+    }
+    esp_err_t err = nvs_save_str(KEY_STT_URL, url);
+    if (err == ESP_OK) {
+        copy_str(s_cfg.stt_url, sizeof(s_cfg.stt_url), url);
+    }
+    lock_give();
+    return err;
 }
 
 esp_err_t hk_voice_config_set_tts_mode(hk_tts_mode_t mode)
