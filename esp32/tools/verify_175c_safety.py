@@ -14,6 +14,7 @@ HEADROOM_BYTES = 256 * 1024
 MAX_APP_BYTES = OTA_SLOT_BYTES - HEADROOM_BYTES
 NVS_START = 0x11000
 NVS_END = 0x11000 + 0xC000
+EXPECTED_APP_OFFSET = 0x20000
 
 # Canonical LF-normalized SHA-256 of upstream esp32/partitions_muse.csv
 # (git show e09d853cb949c707c443a98f8463cd83226885dc:esp32/partitions_muse.csv).
@@ -36,6 +37,7 @@ REQUIRED_EXACT = {
     "CONFIG_MUSE_BOARD_WAVESHARE_S3_175C": "y",
     "CONFIG_ESPTOOLPY_FLASHSIZE": '"32MB"',
     "CONFIG_PARTITION_TABLE_CUSTOM_FILENAME": '"partitions_muse.csv"',
+    "CONFIG_MBEDTLS_EXTERNAL_MEM_ALLOC": "y",
     "CONFIG_MUSE_HK_VOICE": "y",
     "CONFIG_MUSE_CJK_FONT_NOTO_TC": "y",
     "CONFIG_MUSE_WAKEWORD_ENABLE": "y",
@@ -95,14 +97,38 @@ def audit_build(
     if chip != "esp32s3":
         errors.append(f"flasher_args chip mismatch: got {chip!r}, want 'esp32s3'")
 
+    app_info = fa.get("app")
+    app_offset_raw = app_info.get("offset") if isinstance(app_info, dict) else None
+    if app_offset_raw is None:
+        errors.append("flasher_args missing app.offset (expected '0x20000')")
+    else:
+        try:
+            app_offset = int(str(app_offset_raw), 0)
+        except ValueError:
+            errors.append(
+                f"Invalid flasher_args app.offset: got {app_offset_raw!r}, want '0x20000'"
+            )
+        else:
+            if app_offset != EXPECTED_APP_OFFSET:
+                errors.append(
+                    f"flasher_args app.offset mismatch: got {app_offset_raw!r} "
+                    f"(0x{app_offset:x}), want 0x{EXPECTED_APP_OFFSET:x}"
+                )
+
     for off_str, fname in fa.get("flash_files", {}).items():
         try:
             off = int(off_str, 0)
         except ValueError:
             errors.append(f"Invalid flash_files offset {off_str!r} ({fname})")
             continue
-        if NVS_START <= off < NVS_END:
-            errors.append(f"flash_files writes into NVS range at {off_str} ({fname})")
+        artifact = flasher_args_path.parent / fname
+        size = artifact.stat().st_size if artifact.is_file() else 0
+        end = off + max(size, 1)
+        if off < NVS_END and end > NVS_START:
+            errors.append(
+                f"flash_files entry {off_str} ({fname}, range [0x{off:x}, 0x{end:x})) "
+                f"overlaps NVS range [0x{NVS_START:x}, 0x{NVS_END:x})"
+            )
 
     expected_sha = expected_partition_sha256 or DEFAULT_PARTITIONS_SHA256
     if not partitions_path.is_file():

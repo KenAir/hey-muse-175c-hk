@@ -115,6 +115,20 @@ class Verify175cSafetyTest(unittest.TestCase):
         errors = self._run_case(SAFE_SDKCONFIG, SAFE_FLASHER_ARGS, 3_932_160)
         self.assertTrue(any("app.bin" in e for e in errors), errors)
 
+    def test_accepts_app_bin_just_below_limit(self) -> None:
+        errors = self._run_case(SAFE_SDKCONFIG, SAFE_FLASHER_ARGS, 3_932_159)
+        self.assertEqual(errors, [])
+
+    def test_requires_mbedtls_external_mem_alloc(self) -> None:
+        bad = SAFE_SDKCONFIG.replace(
+            "CONFIG_MBEDTLS_EXTERNAL_MEM_ALLOC=y",
+            "# CONFIG_MBEDTLS_EXTERNAL_MEM_ALLOC is not set",
+        )
+        errors = self._run_case(bad, SAFE_FLASHER_ARGS, 2_500_000)
+        self.assertTrue(
+            any("CONFIG_MBEDTLS_EXTERNAL_MEM_ALLOC" in e for e in errors), errors
+        )
+
     def test_rejects_missing_app_bin(self) -> None:
         errors = self._run_case(SAFE_SDKCONFIG, SAFE_FLASHER_ARGS, None)
         self.assertTrue(any("app.bin" in e for e in errors), errors)
@@ -124,6 +138,23 @@ class Verify175cSafetyTest(unittest.TestCase):
         bad_fa["flash_files"]["0x11000"] = "nvs.bin"
         errors = self._run_case(SAFE_SDKCONFIG, bad_fa, 2_500_000)
         self.assertTrue(any("0x11000" in e or "NVS" in e for e in errors), errors)
+
+    def test_rejects_partition_table_overlapping_nvs(self) -> None:
+        pt_path = self.root / "partition_table" / "partition-table.bin"
+        pt_path.parent.mkdir(parents=True, exist_ok=True)
+        pt_path.write_bytes(b"\x00" * 5000)
+        errors = self._run_case(SAFE_SDKCONFIG, SAFE_FLASHER_ARGS, 2_500_000)
+        self.assertTrue(
+            any("partition-table.bin" in e and "NVS" in e for e in errors), errors
+        )
+
+    def test_rejects_wrong_app_offset(self) -> None:
+        bad_fa = json.loads(json.dumps(SAFE_FLASHER_ARGS))
+        bad_fa["app"]["offset"] = "0x30000"
+        errors = self._run_case(SAFE_SDKCONFIG, bad_fa, 2_500_000)
+        self.assertTrue(
+            any("app.offset" in e and "0x30000" in e for e in errors), errors
+        )
 
     def test_rejects_wrong_chip(self) -> None:
         bad_fa = json.loads(json.dumps(SAFE_FLASHER_ARGS))
