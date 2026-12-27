@@ -17,6 +17,8 @@ if(CONFIG_MUSE_HK_VOICE)
     list(APPEND srcs
         "hk_voice_config.c"
         "hk_console.c"
+        "hk_tts_format.c"
+        "hk_tts_router.c"
     )
 endif()
 
@@ -24,5 +26,5 @@ idf_component_register(
     SRCS ${srcs}
     INCLUDE_DIRS "include"
     REQUIRES nvs_flash cjson freertos
-    PRIV_REQUIRES muse log heap
+    PRIV_REQUIRES muse log heap esp_http_client mbedtls esp-tls
 )
