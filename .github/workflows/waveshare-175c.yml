@@ -1,0 +1,202 @@
+# Copyright (c) 2026 Hey-Muse Workshop contributors.
+#
+# Licensed under the Apache License, Version 2.0 (the "License");
+# you may not use this file except in compliance with the License.
+# You may obtain a copy of the License at
+#
+#     http://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing, software
+# distributed under the License is distributed on an "AS IS" BASIS,
+# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+# See the License for the specific language governing permissions and
+# limitations under the License.
+
+name: Waveshare 1.75C HK firmware & Pages
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [main, "feat/**"]
+  pull_request:
+    branches: [main]
+
+permissions:
+  contents: read
+
+env:
+  IDF_VERSION: v6.0.3
+  IDF_IMAGE: espressif/idf
+  IDF_IMAGE_DIGEST: sha256:54278f2c01e6e759502e2f04c9103589c17528923426f4d63193490c7a08f555
+  # Pinned DaveGamble/cJSON v1.7.18 (satisfies espressif/cjson "~1.7").
+  CJSON_COMMIT: acc76239bee01d8e9c858ae2cab296704e52d916
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  verify:
+    name: Host & Web Flasher tests
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+
+      - name: Check out pinned cJSON 1.7.x source for host tests
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          repository: DaveGamble/cJSON
+          ref: ${{ env.CJSON_COMMIT }}
+          path: cjson-src
+          persist-credentials: false
+
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: "22"
+
+      - name: Install host test dependencies
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq --no-install-recommends build-essential libmbedtls-dev libssl-dev jq > /dev/null
+
+      - name: Run Python & C/C++ host tests
+        working-directory: esp32
+        env:
+          CI: "true"
+          CJSON_SOURCE_DIR: ${{ github.workspace }}/cjson-src
+        run: |
+          python3 -m unittest -v \
+            tests.test_verify_175c_safety \
+            tests.test_hk_voice_config \
+            tests.test_hk_tts_router \
+            tests.test_hk_stt_gemini \
+            tests.test_hk_upstream_hooks \
+            tests.test_muse_lang_hk \
+            tests.test_muse_lang \
+            tests.test_web_flasher \
+            tests.test_redact \
+            tests.test_host_sanitizers \
+            tests.test_muse_chat_session \
+            tests.test_muse_ble_wifi_join
+
+      - name: Run Web Flasher Node tests
+        run: node --test web-flasher/tests/*.test.mjs
+
+  build-175c:
+    name: Build Waveshare 1.75C & safety gate
+    needs: verify
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+
+      - name: Free disk space (preinstalled Android SDK, ~12 GB)
+        run: |
+          sudo rm -rf /usr/local/lib/android
+          df -h /
+
+      - name: Pull pinned ESP-IDF image
+        run: .github/esp32/pull_idf_image.sh "$IDF_IMAGE" "$IDF_VERSION" "$IDF_IMAGE_DIGEST"
+
+      - name: Build unified 1.75C firmware, run Gate 2 safety check, and generate manifest
+        run: |
+          set -euo pipefail
+          mkdir -p site/firmware/muse-waveshare-s3-175c
+          cat > /tmp/build_175c.sh <<'EOF'
+          set -euo pipefail
+          . "$IDF_PATH/export.sh" > /dev/null
+          idf.py --version
+          idf.py -B build \
+            -DIDF_TARGET=esp32s3 \
+            -DSDKCONFIG=build/sdkconfig \
+            -DSDKCONFIG_DEFAULTS="sdkconfig.defaults;devices/sdkconfig.muse;devices/sdkconfig.muse-waveshare-s3-175c;devices/sdkconfig.muse-waveshare-s3-175c-wifi-portal;devices/sdkconfig.muse-wakeword;devices/sdkconfig.muse-cjk-noto-tc;devices/sdkconfig.muse-hk-workshop" \
+            build
+
+          APP_FILE=$(python3 -c 'import json; print(json.load(open("build/flasher_args.json"))["app"]["file"])')
+          APP_PATH="build/$APP_FILE"
+
+          echo "=== Anti-brick safety gate (Gate 2) ==="
+          python3 tools/verify_175c_safety.py \
+            --sdkconfig build/sdkconfig \
+            --flasher-args build/flasher_args.json \
+            --app-bin "$APP_PATH" \
+            --partitions partitions_muse.csv
+
+          python3 - "$APP_PATH" <<'PY'
+          import os, sys
+          app_path = sys.argv[1]
+          size = os.path.getsize(app_path)
+          ota_slot = 4 * 1024 * 1024
+          max_app = ota_slot - 256 * 1024
+          slot_left = ota_slot - size
+          gate_left = max_app - size
+          summary = (
+              f"app.bin ({app_path}): {size:,} bytes ({size / (1024 * 1024):.3f} MiB)\n"
+              f"Remaining in 4 MiB ota_0 slot: {slot_left:,} bytes ({slot_left / 1024:.1f} KiB)\n"
+              f"Headroom below 3,932,160-byte safety ceiling: {gate_left:,} bytes ({gate_left / 1024:.1f} KiB)\n"
+          )
+          print(summary)
+          sum_path = os.environ.get("GITHUB_STEP_SUMMARY")
+          if sum_path:
+              with open(sum_path, "a", encoding="utf-8") as fh:
+                  fh.write("### Waveshare 1.75C App Size\n\n```\n" + summary + "```\n")
+          PY
+
+          python3 ../web-flasher/make_manifest.py \
+            build \
+            ../site/firmware/muse-waveshare-s3-175c \
+            "Waveshare ESP32-S3-Touch-AMOLED-1.75C (HK Cantonese Edition)"
+          EOF
+          docker run --rm \
+            --entrypoint bash \
+            --user "$(id -u):$(id -g)" \
+            -e HOME=/tmp \
+            -e IDF_COMPONENT_CACHE_PATH=/tmp/idf-cache \
+            -e GIT_CONFIG_COUNT=1 \
+            -e GIT_CONFIG_KEY_0=safe.directory \
+            -e GIT_CONFIG_VALUE_0=/work \
+            -e GITHUB_STEP_SUMMARY=/work/.ci-step-summary.md \
+            -v "$GITHUB_WORKSPACE:/work" \
+            -v /tmp/build_175c.sh:/tmp/build_175c.sh:ro \
+            -w /work/esp32 \
+            "$IDF_IMAGE:$IDF_VERSION" \
+            /tmp/build_175c.sh
+          if [ -f .ci-step-summary.md ]; then
+            cat .ci-step-summary.md >> "$GITHUB_STEP_SUMMARY"
+            rm -f .ci-step-summary.md
+          fi
+
+      - name: Assemble Web Flasher site
+        run: |
+          set -euo pipefail
+          test -f site/firmware/muse-waveshare-s3-175c/manifest.json
+          cp web-flasher/index.html web-flasher/*.js web-flasher/boards.json site/
+          mkdir -p site/vendor
+          cp -R web-flasher/vendor/esp-web-tools site/vendor/
+          python3 web-flasher/stamp_modules.py site "$GITHUB_SHA"
+          echo "{\"commit\": \"$GITHUB_SHA\"}" > site/build.json
+
+      - uses: actions/upload-pages-artifact@fc324d3547104276b827a68afc52ff2a11cc49c9 # v5.0.0
+        with:
+          path: site
+
+  deploy-pages:
+    name: Deploy Web Flasher to GitHub Pages
+    needs: build-175c
+    if: github.ref == 'refs/heads/main' || github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - id: deployment
+        uses: actions/deploy-pages@368f82528645a54fb793d4d04e342629a3f51346 # v5.0.1

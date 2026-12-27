@@ -16,27 +16,6 @@ name: xplat codecs
 
 on:
   workflow_dispatch:
-  pull_request:
-    paths:
-      - "xplat/**"
-      - "!xplat/mg_device_session/**"
-      - "!xplat/mg_link_setup/**"
-      - "!xplat/mg_rng/**"
-      - "!xplat/README.md"
-      - "esp32/components/liblc3/CMakeLists.txt"
-      - "esp32/components/libsbc/CMakeLists.txt"
-      - ".github/workflows/xplat.yml"
-  push:
-    branches: [main]
-    paths:
-      - "xplat/**"
-      - "!xplat/mg_device_session/**"
-      - "!xplat/mg_link_setup/**"
-      - "!xplat/mg_rng/**"
-      - "!xplat/README.md"
-      - "esp32/components/liblc3/CMakeLists.txt"
-      - "esp32/components/libsbc/CMakeLists.txt"
-      - ".github/workflows/xplat.yml"
 
 permissions:
   contents: read

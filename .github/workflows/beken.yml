@@ -16,31 +16,6 @@ name: Beken SDK
 
 on:
   workflow_dispatch:
-  pull_request:
-    paths:
-      - "beken/**"
-      - "esp32/components/muse_gadget_ble/**"
-      - "esp32/components/muse_vstream/**"
-      - "esp32/components/noise_core/**"
-      - "esp32/main/net_discovery.*"
-      - "esp32/main/wifi_mgr.h"
-      - "esp32/main/wifi_known_auth.h"
-      - "protocols/**"
-      - "xplat/**"
-      - ".github/workflows/beken.yml"
-  push:
-    branches: [main]
-    paths:
-      - "beken/**"
-      - "esp32/components/muse_gadget_ble/**"
-      - "esp32/components/muse_vstream/**"
-      - "esp32/components/noise_core/**"
-      - "esp32/main/net_discovery.*"
-      - "esp32/main/wifi_mgr.h"
-      - "esp32/main/wifi_known_auth.h"
-      - "protocols/**"
-      - "xplat/**"
-      - ".github/workflows/beken.yml"
 
 permissions:
   contents: read
