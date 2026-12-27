@@ -4081,11 +4081,13 @@ static void on_about_fw(lv_event_t *e)
 static const muse_voice_ui_ops_t *s_voice_ops;
 static lv_obj_t *s_voice_lang_val, *s_voice_tts_val, *s_voice_stt_val, *s_voice_note;
 
+static void on_voice_lang(lv_event_t *e);
+
 void muse_settings_set_voice_ui_ops(const muse_voice_ui_ops_t *ops)
 {
     if (ops && (!ops->get_ui_zh_hk || !ops->set_ui_zh_hk || !ops->tts_mode_label ||
                 !ops->cycle_tts_mode || !ops->stt_mode_label || !ops->cycle_stt_mode || !ops->test_voice)) {
-        ESP_LOGE(TAG, "voice UI ops missing a callback; Language & Voice page disabled");
+        ESP_LOGE("muse_settings_ui", "voice UI ops missing a callback; Language & Voice page disabled");
         ops = NULL;
     }
     s_voice_ops = ops;
@@ -4099,42 +4101,6 @@ static void tick_voice(void)
     set_text(s_voice_lang_val, s_voice_ops->get_ui_zh_hk() ? T("ZH-HK") : T("EN"));
     set_text(s_voice_tts_val, s_voice_ops->tts_mode_label());
     set_text(s_voice_stt_val, s_voice_ops->stt_mode_label());
-}
-
-static void on_voice_lang(lv_event_t *e)
-{
-    (void)e;
-    if (!s_voice_ops) {
-        return;
-    }
-    s_voice_ops->set_ui_zh_hk(!s_voice_ops->get_ui_zh_hk());
-#if CONFIG_MUSE_UI_LANG_BILINGUAL_HK
-    if (s_tile) {
-        lv_obj_t *old_home = s_home;
-        lv_obj_t *old_voice = s_voice;
-        s_home = NULL;
-        s_voice = NULL;
-        if (old_home) {
-            lv_obj_add_flag(old_home, LV_OBJ_FLAG_HIDDEN);
-            drop(old_home);
-        }
-        if (old_voice) {
-            lv_obj_add_flag(old_voice, LV_OBJ_FLAG_HIDDEN);
-            drop(old_voice);
-        }
-        build_home(s_tile);
-        build_voice_page(s_tile);
-        if (s_home) {
-            tick_home();
-        }
-        lv_obj_remove_flag(s_voice, LV_OBJ_FLAG_HIDDEN);
-        s_current = s_voice;
-        s_page = &VOICE;
-        muse_ui_set_swipe_enabled(false);
-        return;
-    }
-#endif
-    tick_voice();
 }
 
 static void on_voice_tts(lv_event_t *e)
@@ -4439,6 +4405,42 @@ static void tick_home(void)
     } else {
         set_text(s_about, "");
     }
+}
+
+static void on_voice_lang(lv_event_t *e)
+{
+    (void)e;
+    if (!s_voice_ops) {
+        return;
+    }
+    s_voice_ops->set_ui_zh_hk(!s_voice_ops->get_ui_zh_hk());
+#if CONFIG_MUSE_UI_LANG_BILINGUAL_HK
+    if (s_tile) {
+        lv_obj_t *old_home = s_home;
+        lv_obj_t *old_voice = s_voice;
+        s_home = NULL;
+        s_voice = NULL;
+        if (old_home) {
+            lv_obj_add_flag(old_home, LV_OBJ_FLAG_HIDDEN);
+            drop(old_home);
+        }
+        if (old_voice) {
+            lv_obj_add_flag(old_voice, LV_OBJ_FLAG_HIDDEN);
+            drop(old_voice);
+        }
+        build_home(s_tile);
+        build_voice_page(s_tile);
+        if (s_home) {
+            tick_home();
+        }
+        lv_obj_remove_flag(s_voice, LV_OBJ_FLAG_HIDDEN);
+        s_current = s_voice;
+        s_page = &VOICE;
+        muse_ui_set_swipe_enabled(false);
+        return;
+    }
+#endif
+    tick_voice();
 }
 
 /* ---------- public ---------- */
