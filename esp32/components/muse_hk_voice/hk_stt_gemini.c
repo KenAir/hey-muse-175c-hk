@@ -729,7 +729,9 @@ static bool hk_stt_finish(void)
     }
 
     bool started = false;
+#ifdef HK_HOST_TEST
     uint32_t req_gen = 0;
+#endif
     size_t wav_len = 0;
 
     lock_take();
@@ -754,7 +756,9 @@ static bool hk_stt_finish(void)
             if (atomic_compare_exchange_strong_explicit(&s_gen_state, &expected, next,
                                                         memory_order_release,
                                                         memory_order_acquire)) {
+#ifdef HK_HOST_TEST
                 req_gen = cur_gen;
+#endif
                 started = true;
             }
         }

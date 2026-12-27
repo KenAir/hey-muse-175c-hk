@@ -33,12 +33,10 @@ static bool (*s_write_cb)(const void *buf, size_t n);
 static void *hk_alloc(size_t n)
 {
 #ifndef HK_HOST_TEST
-    void *p = heap_caps_malloc(n, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
-    if (p) {
-        return p;
-    }
-#endif
+    return heap_caps_malloc(n, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
+#else
     return malloc(n);
+#endif
 }
 
 static void hk_free(void *p)

@@ -4,7 +4,6 @@
 # Workshop features
 CONFIG_MUSE_HK_VOICE=y
 CONFIG_MUSE_UI_LANG_BILINGUAL_HK=y
-CONFIG_MUSE_TAP_TO_INTERRUPT=y
 
 # Keep secondary HTTPS/TLS buffers (Gemini STT / Fish / Azure / Relay TTS) in 8 MB PSRAM
 # so Internal DMA RAM stays well above Home Link's 16 KB minimum.
