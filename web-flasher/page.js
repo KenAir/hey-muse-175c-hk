@@ -27,7 +27,8 @@ import { readGadgetVersion } from "./version-read.js";
 import { DeviceSettingsSession, SETTINGS, brightnessMin, settingValue, statusRows } from "./device-settings.js";
 import {
   AZURE_DEFAULT_REGION, AZURE_VOICES, FISH_DEFAULT_MODEL, RELAY_DEFAULT_MODEL,
-  VoiceConfigSession, buildVoiceCommands,
+  TTS_DEFAULT_TONE, TTS_PITCH_DEFAULT, TTS_SPEED_DEFAULT,
+  VoiceConfigSession, buildVoiceCommands, formatTtsPitch, formatTtsSpeed, isTtsKeyMissing,
 } from "./voice-config.js";
 import {
   LocalizedError, hasString, initLanguage, language, message, render, renderRich, setLanguage, t, translatePage,
@@ -857,7 +858,7 @@ $("check-version").addEventListener("click", async () => {
   }
 });
 
-$("save-log").addEventListener("click", () => {
+const saveLog = () => {
   if (buildState === "loading") log.add("page", "build.json still loading, so the commit isn't known yet");
   log.add("page", "log saved");
   const link = document.createElement("a");
@@ -865,7 +866,10 @@ $("save-log").addEventListener("click", () => {
   link.download = logFileName(board?.board, new Date());
   link.click();
   setTimeout(() => URL.revokeObjectURL(link.href), 1000);
-});
+};
+for (const id of ["save-log", "save-log-voice", "save-log-footer"]) {
+  $(id)?.addEventListener("click", saveLog);
+}
 
 // Device settings: reads ">status" and changes the settings
 // device-settings.js allows that the gadget reports, each confirmed by the
@@ -1102,12 +1106,22 @@ const renderVoiceSummary = () => {
   const sttLabel = t(s.stt === "gemini" ? "voice.sttGemini" : "voice.sttMuse");
   const ttsKeyMap = { fish: "voice.ttsFish", azure: "voice.ttsAzure", relay: "voice.ttsRelay", off: "voice.ttsOff" };
   const ttsLabel = t(ttsKeyMap[s.tts] ?? "voice.ttsOff");
+  let style = "";
+  if (s.tts !== "off") {
+    style += ` · ${t("voice.summarySpeed", { speed: formatTtsSpeed(s.tts_speed) })}`;
+    if (s.tts === "fish") {
+      style += ` · ${t("voice.summaryTone", { tone: t(`voice.tone.${s.tts_tone ?? TTS_DEFAULT_TONE}`) })}`;
+    } else if (s.tts === "azure") {
+      style += ` · ${t("voice.summaryPitch", { pitch: formatTtsPitch(s.tts_pitch) })}`;
+    }
+  }
   textEl.textContent = t("voice.summaryLine", {
     lang: langLabel,
     stt: sttLabel,
     sttKey: t(s.stt_key_set ? "voice.keySet" : "voice.keyUnset"),
     tts: ttsLabel,
     ttsKey: t(s.tts_key_set ? "voice.keySet" : "voice.keyUnset"),
+    style,
   });
 };
 const renderVoiceFields = () => {
@@ -1119,6 +1133,13 @@ const renderVoiceFields = () => {
   if ($("voice-tts-fish-fields")) $("voice-tts-fish-fields").hidden = ttsEl.value !== "fish";
   if ($("voice-tts-azure-fields")) $("voice-tts-azure-fields").hidden = ttsEl.value !== "azure";
   if ($("voice-tts-relay-fields")) $("voice-tts-relay-fields").hidden = ttsEl.value !== "relay";
+  if ($("voice-tts-speed-row")) $("voice-tts-speed-row").hidden = ttsEl.value === "off";
+  if ($("voice-tts-speed-out") && $("voice-tts-speed")) {
+    $("voice-tts-speed-out").textContent = formatTtsSpeed(Number($("voice-tts-speed").value));
+  }
+  if ($("voice-tts-pitch-out") && $("voice-tts-pitch")) {
+    $("voice-tts-pitch-out").textContent = formatTtsPitch(Number($("voice-tts-pitch").value));
+  }
   if ($("voice-tts-azure-custom-row") && $("voice-tts-azure-preset")) {
     $("voice-tts-azure-custom-row").hidden = $("voice-tts-azure-preset").value !== "__custom__";
   }
@@ -1170,13 +1191,16 @@ const applyVoiceStatusToForm = (status) => {
     if ($("voice-tts-relay-model")) $("voice-tts-relay-model").value = status.tts_model || RELAY_DEFAULT_MODEL;
     if ($("voice-tts-relay-voice")) $("voice-tts-relay-voice").value = status.tts_voice || "";
   }
+  if ($("voice-tts-speed")) $("voice-tts-speed").value = String(status.tts_speed ?? TTS_SPEED_DEFAULT);
+  if ($("voice-tts-pitch")) $("voice-tts-pitch").value = String(status.tts_pitch ?? TTS_PITCH_DEFAULT);
+  if ($("voice-tts-tone")) $("voice-tts-tone").value = status.tts_tone ?? TTS_DEFAULT_TONE;
   renderVoiceFields();
 };
 const readVoiceForm = () => {
   const tts = $("voice-tts")?.value ?? "fish";
   const form = {
     uiLang: $("voice-ui-lang")?.value ?? "zh_hk",
-    stt: $("voice-stt")?.value ?? "gemini",
+    stt: $("voice-stt")?.value ?? "muse",
     sttKey: $("voice-stt-key")?.value ?? "",
     clearSttKey: Boolean($("voice-stt-key-clear")?.checked),
     sttModel: $("voice-stt-model")?.value ?? "gemini-2.5-flash-lite",
@@ -1186,13 +1210,16 @@ const readVoiceForm = () => {
   if (tts === "off") return form;
   form.ttsKey = $("voice-tts-key")?.value ?? "";
   form.clearTtsKey = Boolean($("voice-tts-key-clear")?.checked);
+  form.ttsSpeed = Number($("voice-tts-speed")?.value ?? TTS_SPEED_DEFAULT);
   if (tts === "fish") {
     form.ttsModel = $("voice-tts-fish-model")?.value?.trim() || FISH_DEFAULT_MODEL;
     form.ttsVoice = $("voice-tts-fish-voice")?.value ?? "";
+    form.ttsTone = $("voice-tts-tone")?.value ?? TTS_DEFAULT_TONE;
   } else if (tts === "azure") {
     const preset = $("voice-tts-azure-preset")?.value ?? AZURE_VOICES[0].id;
     form.ttsRegion = $("voice-tts-region")?.value ?? AZURE_DEFAULT_REGION;
     form.ttsVoice = preset === "__custom__" ? ($("voice-tts-azure-custom")?.value ?? "") : preset;
+    form.ttsPitch = Number($("voice-tts-pitch")?.value ?? TTS_PITCH_DEFAULT);
   } else if (tts === "relay") {
     form.ttsModel = $("voice-tts-relay-model")?.value?.trim() || RELAY_DEFAULT_MODEL;
     form.ttsVoice = $("voice-tts-relay-voice")?.value ?? "";
@@ -1240,8 +1267,11 @@ const runVoiceTask = async (fn, startMsg) => {
     }
   }
 };
-for (const id of ["voice-stt", "voice-tts", "voice-tts-azure-preset", "voice-stt-key-clear", "voice-tts-key-clear"]) {
+for (const id of ["voice-stt", "voice-tts", "voice-tts-azure-preset", "voice-stt-key-clear", "voice-tts-key-clear", "voice-tts-tone"]) {
   $(id)?.addEventListener("change", renderVoiceFields);
+}
+for (const id of ["voice-tts-speed", "voice-tts-pitch"]) {
+  $(id)?.addEventListener("input", renderVoiceFields);
 }
 for (const [btnId, inputId] of [["voice-stt-key-toggle", "voice-stt-key"], ["voice-tts-key-toggle", "voice-tts-key"]]) {
   $(btnId)?.addEventListener("click", () => {
@@ -1279,7 +1309,11 @@ $("voice-form")?.addEventListener("submit", async (e) => {
     if ($("voice-stt-key-clear")) $("voice-stt-key-clear").checked = false;
     if ($("voice-tts-key-clear")) $("voice-tts-key-clear").checked = false;
     applyVoiceStatusToForm(updated);
-    showStatus(el, message("voice.writeOk"), "ok");
+    if (isTtsKeyMissing(updated)) {
+      showStatus(el, message("voice.writeNoTtsKey"), "warn");
+    } else {
+      showStatus(el, message("voice.writeOk"), "ok");
+    }
   }, "voice.writing");
 });
 $("voice-test")?.addEventListener("click", () =>

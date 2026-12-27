@@ -25,20 +25,32 @@ export const HK_VOICE_MAX = 96;
 export const HK_REGION_MAX = 24;
 export const HK_URL_MAX = 192;
 
-export const STT_MODES = Object.freeze(["gemini", "muse"]);
+export const STT_MODES = Object.freeze(["muse", "gemini"]);
 export const TTS_MODES = Object.freeze(["fish", "azure", "relay", "off"]);
 export const UI_LANGS = Object.freeze(["zh_hk", "en"]);
 export const STT_MODELS = Object.freeze(["gemini-2.5-flash-lite", "gemini-2.5-flash"]);
 export const FISH_DEFAULT_MODEL = "s3-pro";
 export const RELAY_DEFAULT_MODEL = "tts-1";
 export const AZURE_DEFAULT_REGION = "eastasia";
+export const TTS_SPEED_MIN = 70;
+export const TTS_SPEED_MAX = 140;
+export const TTS_SPEED_DEFAULT = 100;
+export const TTS_PITCH_MIN = -15;
+export const TTS_PITCH_MAX = 15;
+export const TTS_PITCH_DEFAULT = 0;
+export const TTS_TONES = Object.freeze(["neutral", "cheerful", "excited", "gentle", "whisper"]);
+export const TTS_DEFAULT_TONE = "neutral";
 export const AZURE_VOICES = Object.freeze([
   Object.freeze({ id: "zh-HK-HiuMaanNeural", labelKey: "voice.azure.hiumaan" }),
-  Object.freeze({ id: "zh-HK-WanLungNeural", labelKey: "voice.azure.wanlung" }),
   Object.freeze({ id: "zh-HK-HiuGaaiNeural", labelKey: "voice.azure.hiugaai" }),
+  Object.freeze({ id: "zh-HK-WanLungNeural", labelKey: "voice.azure.wanlung" }),
 ]);
 
 const SECRET_VOICE_COMMANDS = new Set(["voice.stt_key", "voice.tts_key"]);
+const BOOT_BANNER = /rst:0x|ESP-ROM:/;
+const isBootLine = (line) => BOOT_BANNER.test(line);
+const isReadyLine = (line) => line.includes("muse: ready:");
+const isDeviceReplyLine = (line) => line.includes("@voice ") || line.includes("cmd ");
 // eslint-disable-next-line no-control-regex
 const ESCAPES = /\x1b\[[0-?]*[ -/]*[@-~]/g;
 const MAX_LINE = 65536;
@@ -68,6 +80,40 @@ export function validateRegion(region) {
   if (typeof region !== "string" || region.length > HK_REGION_MAX) return false;
   return /^[a-z0-9-]*$/.test(region);
 }
+
+function parseBoundedInt(value, min, max, allowMinus) {
+  let n;
+  if (typeof value === "number") {
+    if (!Number.isInteger(value)) return null;
+    n = value;
+  } else if (typeof value === "string") {
+    const trimmed = value.trim();
+    const re = allowMinus ? /^[+-]?[0-9]+$/ : /^\+?[0-9]+$/;
+    if (!re.test(trimmed)) return null;
+    n = Number(trimmed);
+    if (!Number.isSafeInteger(n)) return null;
+  } else {
+    return null;
+  }
+  return n >= min && n <= max ? n : null;
+}
+
+export const validateTtsSpeed = (value) => parseBoundedInt(value, TTS_SPEED_MIN, TTS_SPEED_MAX, false) !== null;
+export const validateTtsPitch = (value) => parseBoundedInt(value, TTS_PITCH_MIN, TTS_PITCH_MAX, true) !== null;
+export const validateTtsTone = (value) => typeof value === "string" && TTS_TONES.includes(value);
+
+export function formatTtsSpeed(speed) {
+  const n = parseBoundedInt(speed, TTS_SPEED_MIN, TTS_SPEED_MAX, false) ?? TTS_SPEED_DEFAULT;
+  return `${n}% (${(n / 100).toFixed(2)}x)`;
+}
+
+export function formatTtsPitch(pitch) {
+  const n = parseBoundedInt(pitch, TTS_PITCH_MIN, TTS_PITCH_MAX, true) ?? TTS_PITCH_DEFAULT;
+  return n > 0 ? `+${n}%` : `${n}%`;
+}
+
+export const isTtsKeyMissing = (status) =>
+  Boolean(status && status.tts && status.tts !== "off" && status.tts !== "relay" && status.tts_key_set === false);
 
 function parsePort(portText) {
   if (!/^[1-9][0-9]{0,4}$/.test(portText)) return false;
@@ -156,6 +202,13 @@ export function parseVoiceStatus(line) {
   if (typeof parsed.stt_key_set !== "boolean" || typeof parsed.tts_key_set !== "boolean") {
     throw new LocalizedError("voice.error.status");
   }
+  const ttsSpeed = typeof parsed.tts_speed === "number"
+    ? parseBoundedInt(parsed.tts_speed, TTS_SPEED_MIN, TTS_SPEED_MAX, false)
+    : null;
+  const ttsPitch = typeof parsed.tts_pitch === "number"
+    ? parseBoundedInt(parsed.tts_pitch, TTS_PITCH_MIN, TTS_PITCH_MAX, true)
+    : null;
+  const ttsTone = validateTtsTone(parsed.tts_tone) ? parsed.tts_tone : TTS_DEFAULT_TONE;
   return {
     ui_lang: uiLang,
     stt: parsed.stt,
@@ -167,13 +220,16 @@ export function parseVoiceStatus(line) {
     tts_voice: typeof parsed.tts_voice === "string" ? parsed.tts_voice : "",
     tts_region: typeof parsed.tts_region === "string" ? parsed.tts_region : AZURE_DEFAULT_REGION,
     tts_url: typeof parsed.tts_url === "string" ? parsed.tts_url : "",
+    tts_speed: ttsSpeed ?? TTS_SPEED_DEFAULT,
+    tts_pitch: ttsPitch ?? TTS_PITCH_DEFAULT,
+    tts_tone: ttsTone,
     hint: typeof parsed.hint === "boolean" ? parsed.hint : true,
   };
 }
 
 export function buildVoiceCommands(form = {}) {
   const uiLang = form.uiLang ?? "zh_hk";
-  const stt = form.stt ?? "gemini";
+  const stt = form.stt ?? "muse";
   const sttKey = form.clearSttKey ? "" : (form.sttKey ?? "").trim();
   const sttModel = (form.sttModel === undefined ? STT_MODELS[0] : String(form.sttModel)).trim();
   const tts = form.tts ?? "fish";
@@ -228,6 +284,26 @@ export function buildVoiceCommands(form = {}) {
       lines.push(`>voice.tts_voice=${ttsVoice}`);
       lines.push(`>voice.tts_url=${ttsUrl}`);
     }
+
+    const ttsSpeedRaw = form.ttsSpeed === undefined ? TTS_SPEED_DEFAULT : form.ttsSpeed;
+    const ttsSpeed = parseBoundedInt(ttsSpeedRaw, TTS_SPEED_MIN, TTS_SPEED_MAX, false);
+    if (ttsSpeed === null) throw new LocalizedError("voice.error.speed");
+    lines.push(`>voice.tts_speed=${ttsSpeed}`);
+
+    const emitPitch = tts === "azure" || form.ttsPitch !== undefined;
+    if (emitPitch) {
+      const ttsPitchRaw = form.ttsPitch === undefined ? TTS_PITCH_DEFAULT : form.ttsPitch;
+      const ttsPitch = parseBoundedInt(ttsPitchRaw, TTS_PITCH_MIN, TTS_PITCH_MAX, true);
+      if (ttsPitch === null) throw new LocalizedError("voice.error.pitch");
+      lines.push(`>voice.tts_pitch=${ttsPitch}`);
+    }
+
+    const emitTone = tts === "fish" || form.ttsTone !== undefined;
+    if (emitTone) {
+      const ttsTone = form.ttsTone === undefined ? TTS_DEFAULT_TONE : form.ttsTone;
+      if (!validateTtsTone(ttsTone)) throw new LocalizedError("voice.error.tone");
+      lines.push(`>voice.tts_tone=${ttsTone}`);
+    }
   }
 
   lines.push(`>voice.hint=${hint ? 1 : 0}`);
@@ -252,12 +328,27 @@ export function parseCommandReply(line, cmd, val = "") {
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
 export class VoiceConfigSession {
-  constructor(port, { timeout = 4000, onLog = () => {} } = {}) {
+  constructor(
+    port,
+    {
+      timeout = 4000,
+      onLog = () => {},
+      bootSettleMs = 350,
+      bootReadyTimeoutMs = 6500,
+      testRetryDelayMs = 2000,
+    } = {},
+  ) {
     this.port = port;
     this.timeout = timeout;
     this.onLog = onLog;
+    this.bootSettleMs = bootSettleMs;
+    this.bootReadyTimeoutMs = bootReadyTimeoutMs;
+    this.testRetryDelayMs = testRetryDelayMs;
     this.online = false;
     this.opened = false;
+    this.booting = false;
+    this.readySeen = false;
+    this.sawDeviceResponse = false;
     this.waiters = new Set();
     this.buffer = "";
     this.decoder = new TextDecoder();
@@ -319,6 +410,16 @@ export class VoiceConfigSession {
       const line = this.buffer.slice(0, nl).replace(ESCAPES, "").replace(/\r$/, "");
       this.buffer = this.buffer.slice(nl + 1);
       if (line) this.onLog(maskLogLine(line));
+      if (isBootLine(line)) {
+        this.booting = true;
+        this.readySeen = false;
+      } else if (isReadyLine(line)) {
+        this.booting = false;
+        this.readySeen = true;
+        this.sawDeviceResponse = true;
+      } else if (isDeviceReplyLine(line)) {
+        this.sawDeviceResponse = true;
+      }
       for (const waiter of [...this.waiters]) {
         try {
           const hit = waiter.match(line);
@@ -396,8 +497,49 @@ export class VoiceConfigSession {
     return this.queryStatus();
   }
 
+  waitForLine(match, maxMs) {
+    if (!this.online || maxMs <= 0) return Promise.resolve(false);
+    return new Promise((resolve, reject) => {
+      const finish = (fn, value) => {
+        clearTimeout(waiter.timer);
+        this.waiters.delete(waiter);
+        fn(value);
+      };
+      const waiter = {
+        match: (line) => (match(line) ? true : null),
+        resolve: (v) => finish(resolve, v),
+        reject: (e) => finish(reject, e),
+      };
+      waiter.timer = setTimeout(() => finish(resolve, false), maxMs);
+      this.waiters.add(waiter);
+    });
+  }
+
   async testVoice(timeout = this.timeout) {
-    await this.sendCommand(">voice.test", timeout);
+    if (!this.booting && !this.sawDeviceResponse && this.bootSettleMs > 0) {
+      await this.waitForLine(
+        (line) => isBootLine(line) || isReadyLine(line) || isDeviceReplyLine(line),
+        this.bootSettleMs,
+      );
+    }
+    if (this.booting && !this.readySeen && this.bootReadyTimeoutMs > 0) {
+      this.onLog("device resetting; waiting for muse: ready:");
+      await this.waitForLine(isReadyLine, this.bootReadyTimeoutMs);
+    }
+    try {
+      await this.sendCommand(">voice.test", timeout);
+    } catch (err) {
+      const isBusy =
+        err instanceof LocalizedError &&
+        err.i18n?.key === "voice.error.command" &&
+        /busy|not ready/i.test(String(err.i18n.params?.error ?? ""));
+      if (!isBusy) throw err;
+      this.onLog("device still booting or busy; waiting before retrying >voice.test");
+      if (this.testRetryDelayMs > 0) {
+        await this.waitForLine(isReadyLine, this.testRetryDelayMs);
+      }
+      await this.sendCommand(">voice.test", timeout);
+    }
   }
 
   close() {

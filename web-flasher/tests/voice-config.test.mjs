@@ -28,13 +28,23 @@ const {
   FISH_DEFAULT_MODEL,
   RELAY_DEFAULT_MODEL,
   STT_MODELS,
+  TTS_DEFAULT_TONE,
+  TTS_PITCH_DEFAULT,
+  TTS_SPEED_DEFAULT,
+  TTS_TONES,
   VoiceConfigSession,
   buildVoiceCommands,
+  formatTtsPitch,
+  formatTtsSpeed,
+  isTtsKeyMissing,
   maskLogLine,
   parseCommandReply,
   parseVoiceStatus,
   validateKeySafe,
   validateRelayUrl,
+  validateTtsPitch,
+  validateTtsSpeed,
+  validateTtsTone,
 } = await import("../voice-config.js");
 
 class FakeVoicePort {
@@ -54,6 +64,9 @@ class FakeVoicePort {
       tts_voice: "",
       tts_region: "eastasia",
       tts_url: "",
+      tts_speed: TTS_SPEED_DEFAULT,
+      tts_pitch: TTS_PITCH_DEFAULT,
+      tts_tone: TTS_DEFAULT_TONE,
       hint: true,
     };
     this._readable = new ReadableStream({ start: (c) => { this.controller = c; } });
@@ -118,6 +131,9 @@ class FakeVoicePort {
     else if (cmd === "voice.tts_voice") this.state.tts_voice = val;
     else if (cmd === "voice.tts_region") this.state.tts_region = val;
     else if (cmd === "voice.tts_url") this.state.tts_url = val;
+    else if (cmd === "voice.tts_speed") this.state.tts_speed = Number(val);
+    else if (cmd === "voice.tts_pitch") this.state.tts_pitch = Number(val);
+    else if (cmd === "voice.tts_tone") this.state.tts_tone = val;
     else if (cmd === "voice.hint") this.state.hint = val === "1";
     this.emit(`I (14) muse_ble: cmd ${cmd}=${val} -> ok\r\n`);
   }
@@ -139,13 +155,16 @@ test("parseVoiceStatus parses minimal and full @voice lines and ignores other li
     tts_voice: "",
     tts_region: "eastasia",
     tts_url: "",
+    tts_speed: 100,
+    tts_pitch: 0,
+    tts_tone: "neutral",
     hint: true,
   });
 
   const full = parseVoiceStatus(
     '\x1b[0;32m@voice {"ui_lang":"en","stt":"muse","stt_key_set":false,"stt_model":"gemini-2.5-flash",'
     + '"tts":"azure","tts_key_set":true,"tts_model":"","tts_voice":"zh-HK-HiuMaanNeural",'
-    + '"tts_region":"eastasia","tts_url":"","hint":false}\x1b[0m',
+    + '"tts_region":"eastasia","tts_url":"","tts_speed":115,"tts_pitch":-5,"tts_tone":"gentle","hint":false}\x1b[0m',
   );
   assert.equal(full.ui_lang, "en");
   assert.equal(full.stt, "muse");
@@ -153,7 +172,18 @@ test("parseVoiceStatus parses minimal and full @voice lines and ignores other li
   assert.equal(full.tts, "azure");
   assert.equal(full.tts_key_set, true);
   assert.equal(full.tts_voice, "zh-HK-HiuMaanNeural");
+  assert.equal(full.tts_speed, 115);
+  assert.equal(full.tts_pitch, -5);
+  assert.equal(full.tts_tone, "gentle");
   assert.equal(full.hint, false);
+
+  const clampedFallback = parseVoiceStatus(
+    '@voice {"ui_lang":"zh_hk","stt":"muse","stt_key_set":false,"tts":"fish","tts_key_set":true,'
+    + '"tts_speed":999,"tts_pitch":-99,"tts_tone":"angry"}',
+  );
+  assert.equal(clampedFallback.tts_speed, 100);
+  assert.equal(clampedFallback.tts_pitch, 0);
+  assert.equal(clampedFallback.tts_tone, "neutral");
 
   assert.throws(() => parseVoiceStatus("@voice {broken"));
   assert.throws(() => parseVoiceStatus('@voice {"error":"oom"}'));
@@ -163,7 +193,7 @@ test("parseVoiceStatus parses minimal and full @voice lines and ignores other li
 });
 
 test("buildVoiceCommands emits mode-scoped ordered lines and preserves saved fields", () => {
-  // fish: omits tts_region & tts_url, ignores invalid hidden values.
+  // fish: emits tts_speed & tts_tone; omits tts_region, tts_url & tts_pitch; ignores invalid hidden values.
   assert.deepEqual(
     buildVoiceCommands({
       uiLang: "zh_hk",
@@ -176,6 +206,8 @@ test("buildVoiceCommands emits mode-scoped ordered lines and preserves saved fie
       ttsVoice: "ref-123",
       ttsRegion: "INVALID_REGION",
       ttsUrl: "http://example.com/blocked",
+      ttsSpeed: 110,
+      ttsTone: "cheerful",
       hint: true,
     }),
     [
@@ -185,11 +217,13 @@ test("buildVoiceCommands emits mode-scoped ordered lines and preserves saved fie
       ">voice.tts=fish",
       ">voice.tts_model=s3-pro",
       ">voice.tts_voice=ref-123",
+      ">voice.tts_speed=110",
+      ">voice.tts_tone=cheerful",
       ">voice.hint=1",
     ],
   );
 
-  // azure: emits tts_voice & tts_region, omits tts_model & tts_url.
+  // azure: emits tts_voice, tts_region, tts_speed & tts_pitch; omits tts_model, tts_url & tts_tone.
   assert.deepEqual(
     buildVoiceCommands({
       uiLang: "zh_hk",
@@ -201,6 +235,8 @@ test("buildVoiceCommands emits mode-scoped ordered lines and preserves saved fie
       ttsVoice: "zh-HK-HiuMaanNeural",
       ttsRegion: AZURE_DEFAULT_REGION,
       ttsUrl: "http://example.com/ignored",
+      ttsSpeed: 95,
+      ttsPitch: -5,
       hint: true,
     }),
     [
@@ -211,11 +247,13 @@ test("buildVoiceCommands emits mode-scoped ordered lines and preserves saved fie
       ">voice.tts_key=azure_secret_99",
       ">voice.tts_voice=zh-HK-HiuMaanNeural",
       ">voice.tts_region=eastasia",
+      ">voice.tts_speed=95",
+      ">voice.tts_pitch=-5",
       ">voice.hint=1",
     ],
   );
 
-  // relay: emits tts_model, tts_voice & tts_url, omits tts_region.
+  // relay: emits tts_model, tts_voice, tts_url & tts_speed; omits tts_region, tts_pitch & tts_tone unless explicitly given.
   assert.deepEqual(
     buildVoiceCommands({
       uiLang: "en",
@@ -240,11 +278,39 @@ test("buildVoiceCommands emits mode-scoped ordered lines and preserves saved fie
       ">voice.tts_model=tts-1",
       ">voice.tts_voice=alloy",
       ">voice.tts_url=https://my-worker.workers.dev/tts",
+      ">voice.tts_speed=100",
       ">voice.hint=0",
     ],
   );
 
-  // off: emits ONLY >voice.tts=off (preserves saved TTS key/model/voice/region/url on device).
+  // Explicit cross-provider style overrides are validated and emitted.
+  assert.deepEqual(
+    buildVoiceCommands({
+      uiLang: "zh_hk",
+      stt: "muse",
+      tts: "fish",
+      ttsModel: FISH_DEFAULT_MODEL,
+      ttsVoice: "",
+      ttsSpeed: 120,
+      ttsPitch: 5,
+      ttsTone: "excited",
+      hint: true,
+    }),
+    [
+      ">ui_lang=zh_hk",
+      ">voice.stt=muse",
+      ">voice.stt_model=gemini-2.5-flash-lite",
+      ">voice.tts=fish",
+      ">voice.tts_model=s3-pro",
+      ">voice.tts_voice=",
+      ">voice.tts_speed=120",
+      ">voice.tts_pitch=5",
+      ">voice.tts_tone=excited",
+      ">voice.hint=1",
+    ],
+  );
+
+  // off: emits ONLY >voice.tts=off (preserves saved TTS key/model/voice/region/url/style on device).
   assert.deepEqual(
     buildVoiceCommands({
       uiLang: "zh_hk",
@@ -259,6 +325,9 @@ test("buildVoiceCommands emits mode-scoped ordered lines and preserves saved fie
       ttsVoice: "ignored",
       ttsRegion: "INVALID_REGION",
       ttsUrl: "http://example.com/ignored",
+      ttsSpeed: 999,
+      ttsPitch: -99,
+      ttsTone: "invalid",
       hint: true,
     }),
     [
@@ -273,13 +342,48 @@ test("buildVoiceCommands emits mode-scoped ordered lines and preserves saved fie
 
   assert.equal(validateKeySafe("part1 part2"), false);
   assert.equal(validateKeySafe("AIzaSyValid_Key-123"), true);
+  assert.equal(validateTtsSpeed(70), true);
+  assert.equal(validateTtsSpeed(140), true);
+  assert.equal(validateTtsSpeed("105"), true);
+  assert.equal(validateTtsSpeed(69), false);
+  assert.equal(validateTtsSpeed(141), false);
+  assert.equal(validateTtsSpeed(100.5), false);
+  assert.equal(validateTtsSpeed("fast"), false);
+  assert.equal(validateTtsPitch(-15), true);
+  assert.equal(validateTtsPitch(0), true);
+  assert.equal(validateTtsPitch(15), true);
+  assert.equal(validateTtsPitch("+5"), true);
+  assert.equal(validateTtsPitch(-16), false);
+  assert.equal(validateTtsPitch(16), false);
+  assert.equal(validateTtsPitch(1.5), false);
+  for (const tone of TTS_TONES) assert.equal(validateTtsTone(tone), true);
+  assert.equal(validateTtsTone("angry"), false);
+  assert.equal(formatTtsSpeed(100), "100% (1.00x)");
+  assert.equal(formatTtsSpeed(115), "115% (1.15x)");
+  assert.equal(formatTtsPitch(0), "0%");
+  assert.equal(formatTtsPitch(5), "+5%");
+  assert.equal(formatTtsPitch(-5), "-5%");
+
+  assert.equal(isTtsKeyMissing({ tts: "fish", tts_key_set: false }), true);
+  assert.equal(isTtsKeyMissing({ tts: "azure", tts_key_set: false }), true);
+  assert.equal(isTtsKeyMissing({ tts: "fish", tts_key_set: true }), false);
+  assert.equal(isTtsKeyMissing({ tts: "relay", tts_key_set: false }), false);
+  assert.equal(isTtsKeyMissing({ tts: "off", tts_key_set: false }), false);
+
   assert.throws(() => buildVoiceCommands({ uiLang: "zh_hk", stt: "gemini", sttKey: "part1 part2", tts: "off" }));
   assert.throws(() => buildVoiceCommands({ uiLang: "zh_hk", stt: "gemini", tts: "fish", ttsKey: "part1 part2" }));
+  assert.throws(() => buildVoiceCommands({ uiLang: "zh_hk", stt: "gemini", tts: "fish", ttsSpeed: 65 }));
+  assert.throws(() => buildVoiceCommands({ uiLang: "zh_hk", stt: "gemini", tts: "fish", ttsSpeed: 145 }));
+  assert.throws(() => buildVoiceCommands({ uiLang: "zh_hk", stt: "gemini", tts: "fish", ttsTone: "angry" }));
+  assert.throws(() => buildVoiceCommands({ uiLang: "zh_hk", stt: "gemini", tts: "azure", ttsPitch: -16 }));
+  assert.throws(() => buildVoiceCommands({ uiLang: "zh_hk", stt: "gemini", tts: "azure", ttsPitch: 16 }));
   assert.throws(() => buildVoiceCommands({ uiLang: "zh_hk", stt: "gemini", tts: "relay", ttsUrl: "http://example.com/tts" }));
   assert.throws(() => buildVoiceCommands({ uiLang: "zh_hk", stt: "gemini", tts: "azure", ttsRegion: "EastAsia" }));
   assert.throws(() => buildVoiceCommands({ uiLang: "zh_hk", stt: "gemini", sttKey: "bad\nkey", tts: "off" }));
   assert.throws(() => buildVoiceCommands({ uiLang: "zh_hk", stt: "gemini", sttModel: "", tts: "off" }));
   assert.ok(AZURE_VOICES.some((v) => v.id === "zh-HK-HiuMaanNeural"));
+  assert.ok(AZURE_VOICES.some((v) => v.id === "zh-HK-HiuGaaiNeural"));
+  assert.ok(AZURE_VOICES.some((v) => v.id === "zh-HK-WanLungNeural"));
 });
 
 test("validateRelayUrl enforces HTTPS or private RFC1918/loopback IPv4 HTTP", () => {
@@ -452,11 +556,91 @@ test("VoiceConfigSession reads status, applies form with masked logs, tests voic
       return false;
     },
   });
-  const s2 = new VoiceConfigSession(busyPort, { timeout: 200 });
+  const s2 = new VoiceConfigSession(busyPort, {
+    timeout: 200,
+    bootSettleMs: 0,
+    bootReadyTimeoutMs: 100,
+    testRetryDelayMs: 10,
+  });
   await s2.connect();
   await assert.rejects(s2.testVoice(), /busy or not ready/);
+  assert.equal(busyPort.commands.filter((c) => c === ">voice.test").length, 2);
   await s2.close();
   assert.equal(busyPort.closed, true);
+});
+
+test("VoiceConfigSession.testVoice() waits for muse: ready: after rst:0x15 boot reset", async () => {
+  const logs = [];
+  let ready = false;
+  const port = new FakeVoicePort({
+    onCommand: (line, p) => {
+      if (line === ">voice.test") {
+        if (!ready) {
+          p.emit("I (20) muse_ble: cmd voice.test= -> error: busy or not ready\r\n");
+        } else {
+          p.emit("I (30) muse_ble: cmd voice.test= -> ok\r\n");
+        }
+        return true;
+      }
+      return false;
+    },
+  });
+  const session = new VoiceConfigSession(port, {
+    timeout: 300,
+    onLog: (l) => logs.push(l),
+    bootSettleMs: 100,
+    bootReadyTimeoutMs: 500,
+    testRetryDelayMs: 10,
+  });
+  await session.connect();
+  // Simulate USB-UART reset banner arriving just after open, then muse: ready: later.
+  setTimeout(() => port.emit("ESP-ROM:esp32s3-20210327\r\nrst:0x15 (USB_UART_CHIP_RESET)\r\n"), 10);
+  setTimeout(() => {
+    ready = true;
+    port.emit("I (3000) muse: ready: console active\r\n");
+  }, 60);
+
+  await session.testVoice();
+  assert.equal(port.commands.filter((c) => c === ">voice.test").length, 1);
+  assert.ok(logs.some((l) => l.includes("waiting for muse: ready:")));
+  await session.close();
+  assert.equal(port.closed, true);
+});
+
+test("VoiceConfigSession.testVoice() retries once on busy or not ready and succeeds on retry", async () => {
+  const logs = [];
+  let attempts = 0;
+  const port = new FakeVoicePort({
+    onCommand: (line, p) => {
+      if (line === ">voice.test") {
+        attempts++;
+        if (attempts === 1) {
+          p.emit("I (20) muse_ble: cmd voice.test= -> error: busy or not ready\r\n");
+          setTimeout(() => p.emit("I (300) muse: ready: console active\r\n"), 15);
+        } else {
+          p.emit("I (310) muse_ble: cmd voice.test= -> ok\r\n");
+        }
+        return true;
+      }
+      return false;
+    },
+  });
+  const session = new VoiceConfigSession(port, {
+    timeout: 300,
+    onLog: (l) => logs.push(l),
+    bootSettleMs: 0,
+    bootReadyTimeoutMs: 500,
+    testRetryDelayMs: 500,
+  });
+  await session.connect();
+  const started = Date.now();
+  await session.testVoice();
+  const elapsed = Date.now() - started;
+  assert.equal(attempts, 2);
+  assert.ok(elapsed < 400, `expected early retry on muse: ready:, got ${elapsed}ms`);
+  assert.ok(logs.some((l) => l.includes("retrying >voice.test")));
+  await session.close();
+  assert.equal(port.closed, true);
 });
 
 test("VoiceConfigSession.close() does not close an unopened or already-rolled-back port", async () => {
@@ -518,9 +702,20 @@ test("index.html keeps strict CSP and 4-step HK workshop controls", async () => 
     "voice-tts-key",
     "voice-tts-url",
     "voice-tts-region",
+    "voice-tts-speed",
+    "voice-tts-speed-out",
+    "voice-tts-pitch",
+    "voice-tts-pitch-out",
+    "voice-tts-tone",
+    "save-log",
+    "save-log-voice",
+    "save-log-footer",
+    "backup-details",
   ]) {
     assert.ok(html.includes(`id="${id}"`), `missing #${id}`);
   }
+  assert.match(html, /<option value="muse" selected data-i18n="voice\.sttMuse">/);
+  assert.match(html, /data-i18n="backup\.durationWarning"/);
   assert.match(html, /id="post-flash-zh-hk"[^>]*\bchecked\b/);
   assert.doesNotMatch(html, /id="token-remember"[^>]*\bchecked\b/);
 });

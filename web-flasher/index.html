@@ -112,6 +112,7 @@ limitations under the License.
     .warning:empty, [hidden] { display: none; }
     .status:empty { margin: 0; }
     .status.ok { color: var(--ok); }
+    .status.warn { color: var(--text); background: var(--warn-bg); border: 1px solid var(--warn-line); border-radius: 8px; padding: 0.55rem 0.8rem; }
     .status.error { color: var(--error); }
 
     .settings-grid {
@@ -146,6 +147,10 @@ limitations under the License.
     .log-row { display: flex; gap: 0.75rem; align-items: center; flex-wrap: wrap; margin-top: 1rem; }
     .voice-group { margin-top: 0.85rem; padding: 0.75rem 0.9rem; background: var(--sub-bg); border-radius: 10px; }
     .voice-group .field:first-child { margin-top: 0; }
+    .range-row { display: flex; align-items: center; gap: 0.75rem; }
+    .range-row input[type="range"] { flex: 1; accent-color: var(--accent); }
+    .range-row output { min-width: 6.5rem; text-align: right; font-variant-numeric: tabular-nums; color: var(--muted); font-size: 0.9rem; }
+    .footer-log { margin-top: 0.75rem; }
     .checklist { margin-top: 1.25rem; padding-top: 1rem; border-top: 1px solid var(--line); }
     .checklist ol { margin: 0.4rem 0 0; padding-left: 1.35rem; font-size: 0.92rem; }
     .checklist li { margin: 0.35rem 0; }
@@ -199,13 +204,14 @@ limitations under the License.
         </label>
         <p id="token-warning" class="warning" hidden data-i18n="install.noToken">你尚未輸入 Muse SDK Token。可以先燒錄韌體，但寫入 Token 前無法完成配對。</p>
         <details class="inline" id="backup-details">
-          <summary data-i18n="install.backupSummary">進階：燒錄前完整備份 Flash（建議首次操作勾選）</summary>
+          <summary data-i18n="install.backupSummary">進階：燒錄前完整備份 Flash（32 MB 需時逾 1 小時，一般無須勾選）</summary>
           <div id="backup-panel" hidden>
+            <p class="warning" data-i18n="backup.durationWarning">注意：Waveshare 1.75C 配備 32 MB Flash，經 Web Serial 完整讀取及校驗需時超過 1 小時。新板或工作坊參加者請保持取消勾選（直接燒錄只需約 40 秒，並會保留 Wi-Fi 及 NVS 資料）。</p>
             <label class="checkbox"><input type="checkbox" id="backup-opt">
               <span data-i18n="backup.label">燒錄前先備份完整 Flash</span>
             </label>
             <div id="backup-choice" hidden>
-              <p class="note" data-i18n="backup.note">請揀選私人本機資料夾（避開雲端同步目錄）。備份會建立新檔案，唔會覆蓋舊檔。內容可能包含密碼及配對金鑰；兩次完整讀取需時數分鐘，還原需配合其他工具。</p>
+              <p class="note" data-i18n="backup.note">請揀選私人本機資料夾（避開雲端同步目錄）。備份會建立新檔案，唔會覆蓋舊檔。內容可能包含密碼及配對金鑰；32 MB Flash 經 Web Serial 完整讀取兩次需時超過 1 小時，還原需配合其他工具。</p>
               <button class="button secondary small" id="backup-pick" type="button" data-i18n="backup.pick">選擇備份資料夾</button>
               <p id="backup-status" class="status" role="status"></p>
             </div>
@@ -280,7 +286,7 @@ limitations under the License.
         <h2 data-i18n="voice.heading">廣東話語音精靈（STT &amp; TTS 設定）</h2>
       </div>
       <div class="step-body">
-        <p class="note" data-i18n="voice.intro">經 USB 直接讀取及設定裝置的介面語言、廣東話語音辨識（Gemini）與發聲引擎（Fish Audio / Azure zh-HK / 自訂 Relay）。金鑰唔會顯示明文，只會喺裝置上安全保存。</p>
+        <p class="note" data-i18n="voice.intro">經 USB 直接讀取及設定裝置的介面語言、廣東話語音辨識（預設 Muse 原生，Gemini 為選填）與發聲引擎（Fish Audio / Azure zh-HK / 自訂 Relay）。金鑰唔會顯示明文，只會喺裝置上安全保存。</p>
         <div class="button-row">
           <button id="voice-read" class="button secondary" type="button" data-i18n="voice.read" disabled>讀取目前語音設定</button>
         </div>
@@ -298,11 +304,12 @@ limitations under the License.
 
             <label class="field" for="voice-stt" data-i18n="voice.sttLabel">語音辨識引擎（STT）</label>
             <select id="voice-stt">
-              <option value="gemini" data-i18n="voice.sttGemini">Gemini 廣東話（推薦）</option>
-              <option value="muse" data-i18n="voice.sttMuse">Muse 原生辨識</option>
+              <option value="muse" selected data-i18n="voice.sttMuse">Muse 原生辨識（預設，無須 API Key）</option>
+              <option value="gemini" data-i18n="voice.sttGemini">Gemini 廣東話（選填，需 API Key）</option>
             </select>
+            <p class="note" data-i18n="voice.sttNote">Muse 原生廣東話辨識已經準確，無須填寫 API Key；如需額外自訂辨識模型才改用 Gemini。</p>
 
-            <div class="voice-group" id="voice-stt-gemini-fields">
+            <div class="voice-group" id="voice-stt-gemini-fields" hidden>
               <label class="field" for="voice-stt-key" data-i18n="voice.sttKeyLabel">Gemini API Key</label>
               <div class="secret-row">
                 <input id="voice-stt-key" type="password" autocomplete="off" spellcheck="false">
@@ -322,8 +329,8 @@ limitations under the License.
 
             <label class="field" for="voice-tts" data-i18n="voice.ttsLabel">廣東話發聲引擎（TTS）</label>
             <select id="voice-tts">
-              <option value="fish" data-i18n="voice.ttsFish">Fish Audio（推薦，自然廣東話）</option>
-              <option value="azure" data-i18n="voice.ttsAzure">Azure Speech（zh-HK）</option>
+              <option value="fish" data-i18n="voice.ttsFish">Fish Audio（s3-pro-free 免費 / s3-pro 付費，自然廣東話）</option>
+              <option value="azure" data-i18n="voice.ttsAzure">Azure Speech zh-HK（F0 免費 50 萬字／月，純正香港粵語）</option>
               <option value="relay" data-i18n="voice.ttsRelay">OpenAI 相容 / 自訂 Relay</option>
               <option value="off" data-i18n="voice.ttsOff">靜音純字幕</option>
             </select>
@@ -341,9 +348,17 @@ limitations under the License.
             <div class="voice-group" id="voice-tts-fish-fields">
               <label class="field" for="voice-tts-fish-model" data-i18n="voice.fishModelLabel">Fish 模型</label>
               <input id="voice-tts-fish-model" type="text" value="s3-pro" autocomplete="off" spellcheck="false">
-              <p class="note" data-i18n="voice.fishModelHint">預設 s3-pro</p>
+              <p class="note" data-i18n="voice.fishModelHint">預設 s3-pro；可填 s3-pro-free（免費額度）或 s3-pro（付費低延遲）</p>
               <label class="field" for="voice-tts-fish-voice" data-i18n="voice.fishVoiceLabel">Fish Reference ID（選填）</label>
               <input id="voice-tts-fish-voice" type="text" autocomplete="off" spellcheck="false">
+              <label class="field" for="voice-tts-tone" data-i18n="voice.toneLabel">語氣風格（Fish Audio）</label>
+              <select id="voice-tts-tone">
+                <option value="neutral" data-i18n="voice.tone.neutral">自然預設（neutral）</option>
+                <option value="cheerful" data-i18n="voice.tone.cheerful">開心活潑（cheerful）</option>
+                <option value="excited" data-i18n="voice.tone.excited">興奮熱情（excited）</option>
+                <option value="gentle" data-i18n="voice.tone.gentle">溫柔輕聲（gentle）</option>
+                <option value="whisper" data-i18n="voice.tone.whisper">耳語低聲（whisper）</option>
+              </select>
             </div>
 
             <div class="voice-group" id="voice-tts-azure-fields" hidden>
@@ -351,14 +366,19 @@ limitations under the License.
               <input id="voice-tts-region" type="text" value="eastasia" autocomplete="off" spellcheck="false">
               <label class="field" for="voice-tts-azure-preset" data-i18n="voice.azurePresetLabel">Azure zh-HK 預設聲線</label>
               <select id="voice-tts-azure-preset">
-                <option value="zh-HK-HiuMaanNeural" data-i18n="voice.azure.hiumaan">曉曼 HiuMaan（女聲，預設）</option>
-                <option value="zh-HK-WanLungNeural" data-i18n="voice.azure.wanlung">雲龍 WanLung（男聲）</option>
-                <option value="zh-HK-HiuGaaiNeural" data-i18n="voice.azure.hiugaai">曉佳 HiuGaai（女聲）</option>
+                <option value="zh-HK-HiuMaanNeural" data-i18n="voice.azure.hiumaan">曉曼 HiuMaan（女聲、自然，zh-HK-HiuMaanNeural）</option>
+                <option value="zh-HK-HiuGaaiNeural" data-i18n="voice.azure.hiugaai">曉佳 HiuGaai（女聲、活潑，zh-HK-HiuGaaiNeural）</option>
+                <option value="zh-HK-WanLungNeural" data-i18n="voice.azure.wanlung">雲龍 WanLung（男聲、沉穩，zh-HK-WanLungNeural）</option>
                 <option value="__custom__" data-i18n="voice.azureCustomOption">自訂聲線名稱</option>
               </select>
               <div id="voice-tts-azure-custom-row" hidden>
                 <label class="field" for="voice-tts-azure-custom" data-i18n="voice.azureCustomLabel">自訂 Azure Voice 名稱</label>
                 <input id="voice-tts-azure-custom" type="text" autocomplete="off" spellcheck="false">
+              </div>
+              <label class="field" for="voice-tts-pitch" data-i18n="voice.pitchLabel">音調高低（Azure SSML）</label>
+              <div class="range-row">
+                <input id="voice-tts-pitch" type="range" min="-15" max="15" step="1" value="0">
+                <output id="voice-tts-pitch-out" for="voice-tts-pitch"></output>
               </div>
             </div>
 
@@ -371,10 +391,19 @@ limitations under the License.
               <label class="field" for="voice-tts-relay-voice" data-i18n="voice.relayVoiceLabel">Relay 聲線（選填）</label>
               <input id="voice-tts-relay-voice" type="text" autocomplete="off" spellcheck="false">
             </div>
+
+            <div class="voice-group" id="voice-tts-speed-row">
+              <label class="field" for="voice-tts-speed" data-i18n="voice.speedLabel">語速</label>
+              <div class="range-row">
+                <input id="voice-tts-speed" type="range" min="70" max="140" step="5" value="100">
+                <output id="voice-tts-speed-out" for="voice-tts-speed"></output>
+              </div>
+            </div>
           </fieldset>
           <div class="button-row">
             <button id="voice-write" class="button" type="submit" data-i18n="voice.write" disabled>寫入語音設定到裝置</button>
             <button id="voice-test" class="button secondary" type="button" data-i18n="voice.test" disabled>測試廣東話發聲</button>
+            <button id="save-log-voice" class="button secondary" type="button" data-i18n="log.save">下載紀錄（已遮蔽金鑰）</button>
           </div>
         </form>
         <p class="note" id="voice-unsupported" hidden data-i18n="install.unsupported">你的瀏覽器不支援 Web Serial。請使用桌面版 Chrome 或 Edge。</p>
@@ -454,6 +483,9 @@ limitations under the License.
 
     <footer class="note">
       <span data-i18n="footer.boot.before">搵唔到裝置？部分開發板需按住 </span><strong>BOOT</strong><span data-i18n="footer.boot.after"> 同時插入 USB。</span><span data-i18n="footer.built.before"> 建置版本：</span><a id="commit" href="https://github.com/meta/muse-gadget-sdk">main</a><span data-i18n="footer.built.after"></span>
+      <div class="footer-log">
+        <button id="save-log-footer" class="button secondary small" type="button" data-i18n="log.save">下載紀錄（已遮蔽金鑰）</button>
+      </div>
     </footer>
   </main>
 </body>
