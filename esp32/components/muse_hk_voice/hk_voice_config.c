@@ -38,7 +38,14 @@ static const char *KEY_TTS_MODEL = "tts_model";
 static const char *KEY_TTS_VOICE = "tts_voice";
 static const char *KEY_TTS_REGION = "tts_region";
 static const char *KEY_TTS_URL = "tts_url";
+static const char *KEY_TTS_SPEED = "tts_spd";
+static const char *KEY_TTS_PITCH = "tts_pit";
+static const char *KEY_TTS_TONE = "tts_ton";
 static const char *KEY_HINT = "hint";
+
+/* Stored as biased uint8_t (pitch + 100 -> 85..115) for strict ISO C11
+ * portability and compatibility with nvs_get_u8/nvs_set_u8. */
+#define HK_TTS_PITCH_NVS_BIAS 100
 
 static SemaphoreHandle_t s_lock;
 static hk_voice_cfg_t s_cfg;
@@ -216,14 +223,29 @@ void hk_voice_config_defaults(hk_voice_cfg_t *out)
     }
     memset(out, 0, sizeof(*out));
     out->ui_zh_hk = true;
-    out->stt_mode = HK_STT_GEMINI;
+    out->stt_mode = HK_STT_MUSE;
     copy_str(out->stt_model, sizeof(out->stt_model), HK_STT_DEFAULT_MODEL);
     out->tts_mode = HK_TTS_FISH;
     copy_str(out->tts_model, sizeof(out->tts_model), HK_FISH_DEFAULT_MODEL);
     copy_str(out->tts_voice, sizeof(out->tts_voice), HK_FISH_DEFAULT_VOICE_ID);
     copy_str(out->tts_region, sizeof(out->tts_region), HK_AZURE_DEFAULT_REGION);
     out->tts_url[0] = '\0';
+    out->tts_speed = HK_TTS_SPEED_DEFAULT;
+    out->tts_pitch = HK_TTS_PITCH_DEFAULT;
+    copy_str(out->tts_tone, sizeof(out->tts_tone), HK_TTS_DEFAULT_TONE);
     out->cantonese_hint = true;
+}
+
+bool hk_voice_tone_allowed(const char *tone)
+{
+    if (!tone) {
+        return false;
+    }
+    return strcmp(tone, "neutral") == 0 ||
+           strcmp(tone, "cheerful") == 0 ||
+           strcmp(tone, "excited") == 0 ||
+           strcmp(tone, "gentle") == 0 ||
+           strcmp(tone, "whisper") == 0;
 }
 
 bool hk_voice_token_safe(const char *s, size_t max_len)
@@ -416,6 +438,21 @@ esp_err_t hk_voice_config_init(void)
             copy_str(cfg.tts_url, sizeof(cfg.tts_url), tmp);
         }
 
+        nvs_load_u8(h, KEY_TTS_SPEED, &u8, &ok);
+        if (ok && u8 >= HK_TTS_SPEED_MIN && u8 <= HK_TTS_SPEED_MAX) {
+            cfg.tts_speed = u8;
+        }
+
+        nvs_load_u8(h, KEY_TTS_PITCH, &u8, &ok);
+        if (ok && u8 >= (uint8_t)(HK_TTS_PITCH_MIN + HK_TTS_PITCH_NVS_BIAS) &&
+            u8 <= (uint8_t)(HK_TTS_PITCH_MAX + HK_TTS_PITCH_NVS_BIAS)) {
+            cfg.tts_pitch = (int8_t)((int)u8 - HK_TTS_PITCH_NVS_BIAS);
+        }
+
+        if (nvs_load_str(h, KEY_TTS_TONE, tmp, HK_TONE_MAX + 1) && hk_voice_tone_allowed(tmp)) {
+            copy_str(cfg.tts_tone, sizeof(cfg.tts_tone), tmp);
+        }
+
         nvs_load_u8(h, KEY_HINT, &u8, &ok);
         if (ok) {
             cfg.cantonese_hint = (u8 != 0);
@@ -487,7 +524,7 @@ void hk_voice_config_get_summary(hk_voice_summary_t *out)
         return;
     }
     out->ui_zh_hk = true;
-    out->stt_mode = HK_STT_GEMINI;
+    out->stt_mode = HK_STT_MUSE;
     out->stt_key_set = false;
     out->tts_mode = HK_TTS_FISH;
     out->tts_ready = false;
@@ -651,6 +688,55 @@ esp_err_t hk_voice_config_set_tts_url(const char *url)
     }
     lock_give();
     return err;
+}
+
+esp_err_t hk_voice_config_set_tts_speed(uint8_t speed_pct)
+{
+    if (speed_pct < HK_TTS_SPEED_MIN || speed_pct > HK_TTS_SPEED_MAX) {
+        return ESP_ERR_INVALID_ARG;
+    }
+    if (!lock_take()) {
+        return ESP_ERR_INVALID_STATE;
+    }
+    if (!s_inited) {
+        lock_give();
+        return ESP_ERR_INVALID_STATE;
+    }
+    esp_err_t err = nvs_save_u8(KEY_TTS_SPEED, speed_pct);
+    if (err == ESP_OK) {
+        s_cfg.tts_speed = speed_pct;
+    }
+    lock_give();
+    return err;
+}
+
+esp_err_t hk_voice_config_set_tts_pitch(int8_t pitch_pct)
+{
+    if (pitch_pct < HK_TTS_PITCH_MIN || pitch_pct > HK_TTS_PITCH_MAX) {
+        return ESP_ERR_INVALID_ARG;
+    }
+    if (!lock_take()) {
+        return ESP_ERR_INVALID_STATE;
+    }
+    if (!s_inited) {
+        lock_give();
+        return ESP_ERR_INVALID_STATE;
+    }
+    uint8_t raw = (uint8_t)((int)pitch_pct + HK_TTS_PITCH_NVS_BIAS);
+    esp_err_t err = nvs_save_u8(KEY_TTS_PITCH, raw);
+    if (err == ESP_OK) {
+        s_cfg.tts_pitch = pitch_pct;
+    }
+    lock_give();
+    return err;
+}
+
+esp_err_t hk_voice_config_set_tts_tone(const char *tone)
+{
+    if (!hk_voice_tone_allowed(tone)) {
+        return ESP_ERR_INVALID_ARG;
+    }
+    return set_str_field(KEY_TTS_TONE, s_cfg.tts_tone, sizeof(s_cfg.tts_tone), tone, HK_TONE_MAX, true);
 }
 
 esp_err_t hk_voice_config_set_hint(bool on)

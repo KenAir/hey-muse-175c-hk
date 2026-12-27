@@ -66,6 +66,10 @@ static inline bool muse_lang_is_zh_hk(void)
 bool muse_lang_showable(const char *text);
 
 #if !CONFIG_MUSE_UI_FREEINK   /* the LVGL UI's fonts; e-paper draws English only */
+/* The active CJK font, chaining muse_font_hk_16 as fallback when
+ * CONFIG_MUSE_UI_LANG_BILINGUAL_HK is enabled (or NULL without CJK fonts). */
+const lv_font_t *muse_lang_cjk_font(void);
+
 /* A Montserrat font LVGL builds in, with the language's letters to fall back
  * on, or `font` itself. */
 const lv_font_t *muse_lang_montserrat(const lv_font_t *font);

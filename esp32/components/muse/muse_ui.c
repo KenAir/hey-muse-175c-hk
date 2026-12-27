@@ -1513,6 +1513,9 @@ LV_FONT_DECLARE(muse_font_cjk_noto_16)
 #elif CONFIG_MUSE_CJK_FONT_NOTO_TC
 LV_FONT_DECLARE(muse_font_cjk_noto_tc_16)
 #define CJK_FONT muse_font_cjk_noto_tc_16
+#if CONFIG_MUSE_UI_LANG_BILINGUAL_HK
+LV_FONT_DECLARE(muse_font_hk_16)
+#endif
 #elif CONFIG_MUSE_CJK_FONT_24
 LV_FONT_DECLARE(muse_font_cjk_24)
 #define CJK_FONT muse_font_cjk_24
@@ -1575,6 +1578,19 @@ static const lv_font_t *caption_font(void)
         font.fallback = &muse_font_emoji_16;
 #endif
 #if CONFIG_MUSE_CJK_FONT
+#if CONFIG_MUSE_UI_LANG_BILINGUAL_HK && CONFIG_MUSE_CJK_FONT_NOTO_TC
+        static lv_font_t hk_fb;
+        hk_fb = muse_font_hk_16;
+#if CONFIG_MUSE_LATIN_FONT
+        hk_fb.fallback = latin_caption_font();
+#elif CONFIG_MUSE_EMOJI
+        hk_fb.fallback = &muse_font_emoji_16;
+#endif
+        static lv_font_t cjk;
+        cjk = CJK_FONT;
+        cjk.fallback = &hk_fb;
+        font.fallback = &cjk;
+#else
         font.fallback = &CJK_FONT;
 #if CONFIG_MUSE_LATIN_FONT || CONFIG_MUSE_EMOJI
         static lv_font_t cjk;   /* and a copy of that for accented letters and emoji among CJK */
@@ -1585,6 +1601,7 @@ static const lv_font_t *caption_font(void)
         cjk.fallback = &muse_font_emoji_16;
 #endif
         font.fallback = &cjk;
+#endif
 #endif
 #endif
     }

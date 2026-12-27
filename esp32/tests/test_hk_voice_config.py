@@ -138,6 +138,7 @@ class HkVoiceStaticContractTest(unittest.TestCase):
             "hk_voice_config_defaults",
             "hk_voice_url_allowed",
             "hk_voice_token_safe",
+            "hk_voice_tone_allowed",
             "hk_voice_config_init",
             "hk_voice_config_get",
             "hk_voice_config_set_lang_cb",
@@ -151,6 +152,9 @@ class HkVoiceStaticContractTest(unittest.TestCase):
             "hk_voice_config_set_tts_voice",
             "hk_voice_config_set_tts_region",
             "hk_voice_config_set_tts_url",
+            "hk_voice_config_set_tts_speed",
+            "hk_voice_config_set_tts_pitch",
+            "hk_voice_config_set_tts_tone",
             "hk_voice_config_set_hint",
         ):
             self.assertIn(sym, cfg_h)
@@ -277,6 +281,9 @@ class HkVoiceConfigHostTest(unittest.TestCase):
                     "tts_voice": 'voice"with\\esc',
                     "tts_region": "eastasia",
                     "tts_url": "https://relay.example.com/tts",
+                    "tts_speed": 100,
+                    "tts_pitch": 0,
+                    "tts_tone": "neutral",
                     "hint": True,
                 },
             )

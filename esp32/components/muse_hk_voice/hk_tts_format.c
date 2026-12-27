@@ -17,9 +17,61 @@
 #include "hk_tts_format.h"
 #include "hk_voice_presets.h"
 
+#include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 
 #include "cJSON.h"
+
+#ifndef HK_HOST_TEST
+#include "esp_heap_caps.h"
+#endif
+
+static void *fmt_alloc(size_t n)
+{
+#ifndef HK_HOST_TEST
+    return heap_caps_malloc(n, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
+#else
+    return malloc(n);
+#endif
+}
+
+static void fmt_free(void *p)
+{
+    if (!p) {
+        return;
+    }
+#ifndef HK_HOST_TEST
+    heap_caps_free(p);
+#else
+    free(p);
+#endif
+}
+
+static uint8_t clamp_speed_pct(uint8_t speed_pct)
+{
+    if (speed_pct == 0) {
+        return 100;
+    }
+    if (speed_pct < 70) {
+        return 70;
+    }
+    if (speed_pct > 140) {
+        return 140;
+    }
+    return speed_pct;
+}
+
+static int8_t clamp_pitch_pct(int8_t pitch_pct)
+{
+    if (pitch_pct < -15) {
+        return -15;
+    }
+    if (pitch_pct > 15) {
+        return 15;
+    }
+    return pitch_pct;
+}
 
 static bool is_ascii_space(unsigned char c)
 {
@@ -165,33 +217,244 @@ size_t hk_tts_sanitize_text(const char *in, char *out, size_t cap)
     return pos;
 }
 
-char *hk_tts_build_fish_body(const char *text, const char *voice_id)
+static uint32_t utf8_decode_cp(const unsigned char *p, size_t len)
+{
+    if (len == 1) {
+        return p[0];
+    }
+    if (len == 2) {
+        return ((uint32_t)(p[0] & 0x1FU) << 6) | (uint32_t)(p[1] & 0x3FU);
+    }
+    if (len == 3) {
+        return ((uint32_t)(p[0] & 0x0FU) << 12) |
+               ((uint32_t)(p[1] & 0x3FU) << 6) |
+               (uint32_t)(p[2] & 0x3FU);
+    }
+    return ((uint32_t)(p[0] & 0x07U) << 18) |
+           ((uint32_t)(p[1] & 0x3FU) << 12) |
+           ((uint32_t)(p[2] & 0x3FU) << 6) |
+           (uint32_t)(p[3] & 0x3FU);
+}
+
+static bool is_sentence_punct(uint32_t cp, char next_byte)
+{
+    if (cp == 0x3002U || cp == 0xFF01U || cp == 0xFF1FU || cp == 0xFF1BU ||
+        cp == '!' || cp == '?' || cp == ';' || cp == '\n') {
+        return true;
+    }
+    if (cp == '.') {
+        /* Avoid splitting inside decimal numbers like "25.5°C". */
+        if (next_byte >= '0' && next_byte <= '9') {
+            return false;
+        }
+        return true;
+    }
+    return false;
+}
+
+static bool is_comma_punct(uint32_t cp)
+{
+    return cp == 0xFF0CU || cp == 0x3001U || cp == ',';
+}
+
+size_t hk_tts_next_sentence(const char *text, size_t offset, size_t max_bytes,
+                            size_t *chunk_len_out)
+{
+    if (chunk_len_out) {
+        *chunk_len_out = 0;
+    }
+    if (!text || max_bytes == 0) {
+        return 0;
+    }
+
+    size_t pos = offset;
+    while (text[pos] != '\0' && is_ascii_space((unsigned char)text[pos])) {
+        pos++;
+    }
+    if (text[pos] == '\0') {
+        return 0;
+    }
+
+    size_t start = pos;
+    size_t first_sent_end = 0;
+    size_t last_comma_end = 0;
+    size_t last_space_end = 0;
+    size_t last_cp_end = start;
+    size_t chosen_end = 0;
+
+    while (text[pos] != '\0') {
+        const unsigned char *p = (const unsigned char *)(text + pos);
+        size_t cp_len = utf8_char_len(p);
+        if (cp_len == 0) {
+            if (last_cp_end == start && (pos - start) >= max_bytes) {
+                break;
+            }
+            pos++;
+            continue;
+        }
+        if ((pos - start) + cp_len > max_bytes) {
+            if (last_cp_end == start) {
+                last_cp_end = pos + cp_len;
+            }
+            break;
+        }
+
+        uint32_t cp = utf8_decode_cp(p, cp_len);
+        size_t after = pos + cp_len;
+        last_cp_end = after;
+
+        if (is_sentence_punct(cp, text[after])) {
+            if (first_sent_end == 0) {
+                first_sent_end = after;
+            }
+            if ((after - start) >= 18U) {
+                chosen_end = after;
+                break;
+            }
+        } else if (is_comma_punct(cp)) {
+            last_comma_end = after;
+        } else if (cp < 0x80U && is_ascii_space((unsigned char)cp)) {
+            last_space_end = after;
+        }
+
+        pos = after;
+    }
+
+    size_t end = chosen_end;
+    if (end == 0) {
+        if (text[pos] == '\0') {
+            end = pos;
+        } else if (first_sent_end != 0) {
+            end = first_sent_end;
+        } else if (last_comma_end != 0) {
+            end = last_comma_end;
+        } else if (last_space_end != 0) {
+            end = last_space_end;
+        } else {
+            end = last_cp_end;
+        }
+    }
+
+    while (end > start && is_ascii_space((unsigned char)text[end - 1])) {
+        end--;
+    }
+    if (end <= start) {
+        return 0;
+    }
+    if (chunk_len_out) {
+        *chunk_len_out = end - start;
+    }
+    return end;
+}
+
+size_t hk_tts_strip_id3v2(const uint8_t *buf, size_t len, size_t *skip_remaining)
+{
+    if (!buf || len == 0 || !skip_remaining) {
+        return 0;
+    }
+    if (*skip_remaining > 0) {
+        size_t skip = (len < *skip_remaining) ? len : *skip_remaining;
+        *skip_remaining -= skip;
+        return skip;
+    }
+    if (len >= 10U &&
+        buf[0] == 'I' && buf[1] == 'D' && buf[2] == '3' &&
+        buf[3] < 0xFFU && buf[4] < 0xFFU &&
+        ((buf[6] | buf[7] | buf[8] | buf[9]) & 0x80U) == 0U) {
+        size_t tag_size = ((size_t)buf[6] << 21) |
+                          ((size_t)buf[7] << 14) |
+                          ((size_t)buf[8] << 7) |
+                          (size_t)buf[9];
+        size_t total = 10U + tag_size + ((buf[5] & 0x10U) ? 10U : 0U);
+        size_t skip = (len < total) ? len : total;
+        *skip_remaining = total - skip;
+        return skip;
+    }
+    return 0;
+}
+
+static const char *fish_tone_prefix(const char *tone, double *temp_out)
+{
+    if (tone && strcmp(tone, "cheerful") == 0) {
+        *temp_out = 0.85;
+        return "[cheerful] ";
+    }
+    if (tone && strcmp(tone, "excited") == 0) {
+        *temp_out = 0.85;
+        return "[excited] ";
+    }
+    if (tone && strcmp(tone, "gentle") == 0) {
+        *temp_out = 0.6;
+        return "[gentle] ";
+    }
+    if (tone && strcmp(tone, "whisper") == 0) {
+        *temp_out = 0.6;
+        return "[whispering] ";
+    }
+    *temp_out = 0.7;
+    return "";
+}
+
+char *hk_tts_build_fish_body_ex(const char *text, const char *voice_id,
+                                uint8_t speed_pct, const char *tone)
 {
     if (!text || text[0] == '\0') {
         return NULL;
     }
-    cJSON *root = cJSON_CreateObject();
-    if (!root) {
-        return NULL;
-    }
-    if (!cJSON_AddStringToObject(root, "text", text)) {
-        cJSON_Delete(root);
-        return NULL;
-    }
-    if (voice_id && voice_id[0] != '\0') {
-        if (!cJSON_AddStringToObject(root, "reference_id", voice_id)) {
-            cJSON_Delete(root);
+    uint8_t spd = clamp_speed_pct(speed_pct);
+    double temp = 0.7;
+    const char *prefix = fish_tone_prefix(tone, &temp);
+    size_t prefix_len = strlen(prefix);
+    size_t text_len = strlen(text);
+    const char *send_text = text;
+    char *tagged = NULL;
+
+    if (prefix_len > 0) {
+        tagged = (char *)fmt_alloc(prefix_len + text_len + 1);
+        if (!tagged) {
             return NULL;
         }
+        memcpy(tagged, prefix, prefix_len);
+        memcpy(tagged + prefix_len, text, text_len + 1);
+        send_text = tagged;
     }
-    if (!cJSON_AddStringToObject(root, "format", "mp3") ||
-        !cJSON_AddNumberToObject(root, "mp3_bitrate", 64)) {
-        cJSON_Delete(root);
+
+    cJSON *root = cJSON_CreateObject();
+    if (!root) {
+        fmt_free(tagged);
         return NULL;
     }
+    cJSON *prosody = cJSON_CreateObject();
+    if (!prosody) {
+        cJSON_Delete(root);
+        fmt_free(tagged);
+        return NULL;
+    }
+
+    bool ok = cJSON_AddStringToObject(root, "text", send_text) != NULL &&
+              cJSON_AddStringToObject(root, "format", "mp3") != NULL &&
+              cJSON_AddNumberToObject(root, "mp3_bitrate", 64) != NULL &&
+              cJSON_AddStringToObject(root, "latency", "low") != NULL &&
+              cJSON_AddNumberToObject(root, "temperature", temp) != NULL &&
+              cJSON_AddNumberToObject(prosody, "speed", (double)spd / 100.0) != NULL;
+    if (ok && voice_id && voice_id[0] != '\0') {
+        ok = cJSON_AddStringToObject(root, "reference_id", voice_id) != NULL;
+    }
+    if (!ok || !cJSON_AddItemToObject(root, "prosody", prosody)) {
+        cJSON_Delete(prosody);
+        cJSON_Delete(root);
+        fmt_free(tagged);
+        return NULL;
+    }
+    fmt_free(tagged);
     char *json = cJSON_PrintUnformatted(root);
     cJSON_Delete(root);
     return json;
+}
+
+char *hk_tts_build_fish_body(const char *text, const char *voice_id)
+{
+    return hk_tts_build_fish_body_ex(text, voice_id, 100, "neutral");
 }
 
 static bool voice_name_valid(const char *s)
@@ -224,7 +487,9 @@ static bool append_bytes(char *out, size_t cap, size_t *pos, const char *src, si
     return true;
 }
 
-size_t hk_tts_build_azure_ssml(const char *text, const char *voice_name, char *out, size_t cap)
+size_t hk_tts_build_azure_ssml_ex(const char *text, const char *voice_name,
+                                  uint8_t speed_pct, int8_t pitch_pct,
+                                  char *out, size_t cap)
 {
     if (!out || cap == 0) {
         return 0;
@@ -234,8 +499,13 @@ size_t hk_tts_build_azure_ssml(const char *text, const char *voice_name, char *o
         return 0;
     }
 
+    uint8_t spd = clamp_speed_pct(speed_pct);
+    int8_t pit = clamp_pitch_pct(pitch_pct);
+    bool use_prosody = (spd != 100 || pit != 0);
+
     static const char prefix[] = "<speak version='1.0' xml:lang='zh-HK'><voice name='";
     static const char mid[] = "'>";
+    static const char prosody_close[] = "</prosody>";
     static const char suffix[] = "</voice></speak>";
 
     size_t pos = 0;
@@ -244,6 +514,18 @@ size_t hk_tts_build_azure_ssml(const char *text, const char *voice_name, char *o
         !append_bytes(out, cap, &pos, mid, sizeof(mid) - 1)) {
         out[0] = '\0';
         return 0;
+    }
+
+    if (use_prosody) {
+        char open_tag[64];
+        int n = snprintf(open_tag, sizeof(open_tag),
+                         "<prosody rate='%+d%%' pitch='%+d%%'>",
+                         (int)spd - 100, (int)pit);
+        if (n <= 0 || (size_t)n >= sizeof(open_tag) ||
+            !append_bytes(out, cap, &pos, open_tag, (size_t)n)) {
+            out[0] = '\0';
+            return 0;
+        }
     }
 
     for (const unsigned char *p = (const unsigned char *)text; *p != '\0'; p++) {
@@ -285,6 +567,10 @@ size_t hk_tts_build_azure_ssml(const char *text, const char *voice_name, char *o
         }
     }
 
+    if (use_prosody && !append_bytes(out, cap, &pos, prosody_close, sizeof(prosody_close) - 1)) {
+        out[0] = '\0';
+        return 0;
+    }
     if (!append_bytes(out, cap, &pos, suffix, sizeof(suffix) - 1)) {
         out[0] = '\0';
         return 0;
@@ -293,13 +579,20 @@ size_t hk_tts_build_azure_ssml(const char *text, const char *voice_name, char *o
     return pos;
 }
 
-char *hk_tts_build_relay_body(const char *text, const char *model, const char *voice)
+size_t hk_tts_build_azure_ssml(const char *text, const char *voice_name, char *out, size_t cap)
+{
+    return hk_tts_build_azure_ssml_ex(text, voice_name, 100, 0, out, cap);
+}
+
+char *hk_tts_build_relay_body_ex(const char *text, const char *model, const char *voice,
+                                 uint8_t speed_pct)
 {
     if (!text || text[0] == '\0') {
         return NULL;
     }
     const char *m = (model && model[0] != '\0') ? model : HK_RELAY_DEFAULT_MODEL;
     const char *v = (voice && voice[0] != '\0') ? voice : "alloy";
+    uint8_t spd = clamp_speed_pct(speed_pct);
 
     cJSON *root = cJSON_CreateObject();
     if (!root) {
@@ -308,13 +601,19 @@ char *hk_tts_build_relay_body(const char *text, const char *model, const char *v
     if (!cJSON_AddStringToObject(root, "model", m) ||
         !cJSON_AddStringToObject(root, "voice", v) ||
         !cJSON_AddStringToObject(root, "input", text) ||
-        !cJSON_AddStringToObject(root, "response_format", "mp3")) {
+        !cJSON_AddStringToObject(root, "response_format", "mp3") ||
+        !cJSON_AddNumberToObject(root, "speed", (double)spd / 100.0)) {
         cJSON_Delete(root);
         return NULL;
     }
     char *json = cJSON_PrintUnformatted(root);
     cJSON_Delete(root);
     return json;
+}
+
+char *hk_tts_build_relay_body(const char *text, const char *model, const char *voice)
+{
+    return hk_tts_build_relay_body_ex(text, model, voice, 100);
 }
 
 void hk_ring_init(hk_ring_t *r, uint8_t *storage, size_t cap)

@@ -27,6 +27,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[2]
 MUSE_DIR = ROOT / "components" / "muse"
 FONT_C = MUSE_DIR / "fonts" / "muse_font_cjk_noto_tc_16.c"
+HK_FONT_C = MUSE_DIR / "fonts" / "muse_font_hk_16.c"
 PRESETS_H = ROOT / "components" / "muse_hk_voice" / "include" / "hk_voice_presets.h"
 DEFAULT_STRINGS = Path(__file__).resolve().parent / "strings_zh_hk.json"
 DEFAULT_STYLE = Path(__file__).resolve().parent / "hk_gadget_ui.yaml"
@@ -311,6 +312,7 @@ def main() -> int:
     )
     ap.add_argument("--strings", type=Path, default=DEFAULT_STRINGS)
     ap.add_argument("--font", type=Path, default=FONT_C)
+    ap.add_argument("--hk-font", type=Path, default=HK_FONT_C)
     ap.add_argument("--style", type=Path, default=DEFAULT_STYLE)
     ap.add_argument("--presets", type=Path, default=PRESETS_H)
     ap.add_argument("--skip-code-check", action="store_true")
@@ -320,6 +322,10 @@ def main() -> int:
     sys.stderr.reconfigure(encoding="utf-8")
 
     codepoints = parse_lvgl_font_codepoints(args.font)
+    font_desc = args.font.name
+    if args.hk_font and args.hk_font.is_file():
+        codepoints |= parse_lvgl_font_codepoints(args.hk_font)
+        font_desc = f"{args.font.name} + {args.hk_font.name}"
     data = json.loads(args.strings.read_text(encoding="utf-8"))
     code_literals = None if args.skip_code_check else collect_code_literals(MUSE_DIR)
     forbidden = load_forbidden_terms(args.style)
@@ -334,7 +340,7 @@ def main() -> int:
     total = sum(len(data[t]) for t in TABLE_NAMES)
     print(
         f"L10N PASS: {total} entries and HK_TEST_PHRASE_ZH_HK verified against "
-        f"{len(codepoints)} codepoints in {args.font.name}."
+        f"{len(codepoints)} codepoints in {font_desc}."
     )
     return 0
 

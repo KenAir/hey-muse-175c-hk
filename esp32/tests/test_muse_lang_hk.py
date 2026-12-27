@@ -29,12 +29,15 @@ MUSE = ROOT / "components" / "muse"
 HK_VOICE = ROOT / "components" / "muse_hk_voice"
 L10N = ROOT / "tools" / "hk_l10n"
 FONT_C = MUSE / "fonts" / "muse_font_cjk_noto_tc_16.c"
+HK_FONT_C = MUSE / "fonts" / "muse_font_hk_16.c"
 PRESETS_H = HK_VOICE / "include" / "hk_voice_presets.h"
 STRINGS_JSON = L10N / "strings_zh_hk.json"
 LANG_INC = MUSE / "muse_lang_zh_hk.inc"
 STYLE_YAML = L10N / "hk_gadget_ui.yaml"
 GLOSSARY_JSON = L10N / "glossary_hk.json"
 LOCAI_ROOT = Path(r"V:\MCP\Cursor\GameLocalization_Framework")
+
+CORE_CANTONESE_CHARS = "嘅咗喺啲嘢冇佢嚟咁㗎咩噃喎嘞囉啱靚畀睇諗搵瞓乜嗰哋晒啫啵吖啩唓嬲攰氹焗掂搵攞"
 
 sys.path.insert(0, str(L10N))
 import build_lang_inc
@@ -88,21 +91,30 @@ def _parse_inc_tables(inc_text: str) -> dict[str, list[tuple[str, str]]]:
 class MuseLangHkTest(unittest.TestCase):
     @classmethod
     def setUpClass(cls) -> None:
-        cls.codepoints = verifier.parse_lvgl_font_codepoints(FONT_C)
+        cls.tc_codepoints = verifier.parse_lvgl_font_codepoints(FONT_C)
+        cls.hk_codepoints = verifier.parse_lvgl_font_codepoints(HK_FONT_C)
+        cls.codepoints = cls.tc_codepoints | cls.hk_codepoints
         cls.data = json.loads(STRINGS_JSON.read_text(encoding="utf-8"))
         cls.code_literals = verifier.collect_code_literals(MUSE)
         cls.forbidden = verifier.load_forbidden_terms(STYLE_YAML)
         cls.test_phrase = verifier.extract_hk_test_phrase(PRESETS_H)
 
     def test_font_cmap_parser_extracts_expected_big5_coverage(self) -> None:
-        # 64 + 86 + 103 + 43 + 5401 + 159 + 30 + 34 nonzero entries = 5920
-        self.assertEqual(len(self.codepoints), 5920)
+        # Big5 TC base stays 5920; HK Cantonese fallback adds non-overlapping glyphs.
+        self.assertEqual(len(self.tc_codepoints), 5920)
+        self.assertGreaterEqual(len(self.hk_codepoints), 100)
+        self.assertEqual(self.tc_codepoints & self.hk_codepoints, set())
         self.assertIn(ord("係"), self.codepoints)
         self.assertIn(ord("你"), self.codepoints)
         self.assertIn(ord("廣"), self.codepoints)
         self.assertIn(ord("！"), self.codepoints)
-        self.assertNotIn(ord("嘅"), self.codepoints)
+        self.assertNotIn(ord("嘅"), self.tc_codepoints)
+        self.assertIn(ord("嘅"), self.hk_codepoints)
+        self.assertIn(ord("嘅"), self.codepoints)
         self.assertNotIn(0x20000, self.codepoints)
+
+        missing_core = [ch for ch in CORE_CANTONESE_CHARS if ord(ch) not in self.codepoints]
+        self.assertEqual(missing_core, [], f"Missing core Cantonese chars: {missing_core}")
 
     def test_verifier_catches_known_bad_missing_glyph(self) -> None:
         bad_data = {
@@ -110,11 +122,18 @@ class MuseLangHkTest(unittest.TestCase):
             "MESSAGES": [{"en": "Hold to talk", "zh_hk": "按住你嘅咪高峰"}],
             "MENU": [{"en": "Volume", "zh_hk": "音量"}],
         }
+        # Union covers 嘅 (U+5605) so only U+20000 fails.
         errors = verifier.verify_tables(
             bad_data, self.codepoints, code_literals=None, forbidden_terms=None
         )
         self.assertTrue(any("U+20000" in e for e in errors), errors)
-        self.assertTrue(any("U+5605" in e for e in errors), errors)
+        self.assertFalse(any("U+5605" in e for e in errors), errors)
+
+        # Big5-only font still catches 嘅 (U+5605).
+        tc_errors = verifier.verify_tables(
+            bad_data, self.tc_codepoints, code_literals=None, forbidden_terms=None
+        )
+        self.assertTrue(any("U+5605" in e for e in tc_errors), tc_errors)
 
     def test_verifier_catches_known_bad_placeholder_and_symbol_mismatch(self) -> None:
         bad_data = {
@@ -227,6 +246,9 @@ class MuseLangHkTest(unittest.TestCase):
         self.assertIn("config MUSE_UI_LANG_BILINGUAL_HK", kconfig)
         self.assertIn("MUSE_CJK_FONT_NOTO_TC", kconfig)
 
+        cmake = (MUSE / "CMakeLists.txt").read_text(encoding="utf-8")
+        self.assertIn("fonts/muse_font_hk_16.c", cmake)
+
         lang_h = (MUSE / "muse_lang.h").read_text(encoding="utf-8")
         self.assertIn(
             "#if CONFIG_MUSE_UI_LANG_BILINGUAL_HK && !CONFIG_MUSE_UI_LANG_VI && !CONFIG_MUSE_UI_LANG_PT_BR",
@@ -234,12 +256,26 @@ class MuseLangHkTest(unittest.TestCase):
         )
         self.assertIn("void muse_lang_set_zh_hk(bool on);", lang_h)
         self.assertIn("bool muse_lang_is_zh_hk(void);", lang_h)
+        self.assertIn("const lv_font_t *muse_lang_cjk_font(void);", lang_h)
 
         lang_c = (MUSE / "muse_lang.c").read_text(encoding="utf-8")
         self.assertIn("#elif CONFIG_MUSE_UI_LANG_BILINGUAL_HK", lang_c)
         self.assertIn("static atomic_bool s_zh_hk = true;", lang_c)
         self.assertIn('#include "muse_lang_zh_hk.inc"', lang_c)
-        self.assertIn("copies[i].fallback = &muse_font_cjk_noto_tc_16;", lang_c)
+        self.assertIn("copies[i].fallback = muse_lang_cjk_font();", lang_c)
+        self.assertIn("cjk_tc_hk.fallback = &muse_font_hk_16;", lang_c)
+        self.assertIn("hk_fb = muse_font_hk_16;", lang_c)
+
+        subs_c = (MUSE / "muse_subs.c").read_text(encoding="utf-8")
+        self.assertIn("LV_FONT_DECLARE(muse_font_hk_16)", subs_c)
+        self.assertIn("cjk_tc.fallback = &muse_font_hk_16;", subs_c)
+
+        ui_c = (MUSE / "muse_ui.c").read_text(encoding="utf-8")
+        self.assertIn("LV_FONT_DECLARE(muse_font_hk_16)", ui_c)
+        self.assertIn("hk_fb = muse_font_hk_16;", ui_c)
+        self.assertIn("cjk.fallback = &hk_fb;", ui_c)
+
+        self.assertEqual(self.test_phrase, "你好，我係你嘅廣東話 Muse 助理！")
 
         settings_c = (MUSE / "muse_settings_ui.c").read_text(encoding="utf-8")
         self.assertIn("CONFIG_MUSE_UI_LANG_PT_BR || CONFIG_MUSE_UI_LANG_BILINGUAL_HK", settings_c)

@@ -116,7 +116,14 @@ class HkTtsStaticContractTest(unittest.TestCase):
         self.assertNotIn("vTaskSuspend", router_src)
         self.assertIn("MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT", router_src)
         self.assertIn("xTaskCreateWithCaps", router_src)
+        self.assertIn("HK_TTS_HTTP_TIMEOUT_MS  30000", router_src)
+        self.assertIn("hk_tts_next_sentence", router_src)
+        self.assertIn("hk_tts_strip_id3v2", router_src)
+        self.assertIn("hk_tts_build_fish_body_ex", router_src)
+        self.assertIn("hk_tts_build_azure_ssml_ex", router_src)
+        self.assertIn("hk_tts_build_relay_body_ex", router_src)
         self.assertIn("HK_TTS_RING_BYTES 65536", (COMP / "include" / "hk_tts_router.h").read_text(encoding="utf-8"))
+        self.assertIn("HK_TTS_MAX_TEXT_BYTES 600", (COMP / "include" / "hk_tts_format.h").read_text(encoding="utf-8"))
 
     def test_secret_log_scanner_catches_known_bad(self) -> None:
         bad = (

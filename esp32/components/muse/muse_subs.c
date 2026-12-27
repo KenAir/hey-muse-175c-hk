@@ -42,6 +42,9 @@ LV_FONT_DECLARE(muse_font_cjk_noto_16)
 #elif CONFIG_MUSE_CJK_FONT_NOTO_TC
 LV_FONT_DECLARE(muse_font_cjk_noto_tc_16)
 #define CJK_FONT muse_font_cjk_noto_tc_16
+#if CONFIG_MUSE_UI_LANG_BILINGUAL_HK
+LV_FONT_DECLARE(muse_font_hk_16)
+#endif
 #elif CONFIG_MUSE_CJK_FONT_24
 LV_FONT_DECLARE(muse_font_cjk_24)
 #define CJK_FONT muse_font_cjk_24
@@ -246,7 +249,14 @@ static void geometry(const muse_board_t *b)
     static lv_font_t cjk;
     if (s_font != &cjk) {
         cjk = *s_font;
+#if CONFIG_MUSE_UI_LANG_BILINGUAL_HK && CONFIG_MUSE_CJK_FONT_NOTO_TC
+        static lv_font_t cjk_tc;
+        cjk_tc = CJK_FONT;
+        cjk_tc.fallback = &muse_font_hk_16;
+        cjk.fallback = &cjk_tc;
+#else
         cjk.fallback = &CJK_FONT;
+#endif
         s_font = &cjk;
     }
 #endif

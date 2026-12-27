@@ -134,6 +134,9 @@ if(CONFIG_MUSE_ENABLED)
         list(APPEND srcs "fonts/muse_font_cjk_noto_16.c")   # captions' CJK fallback
     elseif(CONFIG_MUSE_CJK_FONT_NOTO_TC)
         list(APPEND srcs "fonts/muse_font_cjk_noto_tc_16.c")   # the same, Traditional Chinese
+        if(CONFIG_MUSE_UI_LANG_BILINGUAL_HK)
+            list(APPEND srcs "fonts/muse_font_hk_16.c")       # Hong Kong Cantonese fallback
+        endif()
     elseif(CONFIG_MUSE_CJK_FONT_24)
         list(APPEND srcs "fonts/muse_font_cjk_24.c")   # 24 px Korean caption font
     elseif(CONFIG_MUSE_CJK_FONT)

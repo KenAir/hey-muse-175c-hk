@@ -15,6 +15,7 @@
  */
 
 #include <assert.h>
+#include <math.h>
 #include <stdbool.h>
 #include <stdint.h>
 #include <stdio.h>
@@ -95,7 +96,7 @@ static void test_sanitize(void)
     n = hk_tts_sanitize_text(NULL, out, sizeof(out));
     assert(n == 0 && out[0] == '\0');
 
-    /* 200 copies of "廣" (3 bytes each = 600 bytes) must truncate to 399 bytes cleanly. */
+    /* 200 copies of "廣" (3 bytes each = 600 bytes) fits HK_TTS_MAX_TEXT_BYTES. */
     char long_zh[601];
     size_t off = 0;
     for (int i = 0; i < 200; i++) {
@@ -104,9 +105,19 @@ static void test_sanitize(void)
     }
     long_zh[off] = '\0';
     n = hk_tts_sanitize_text(long_zh, out, sizeof(out));
-    assert(n == 399);
-    assert(n <= HK_TTS_MAX_TEXT_BYTES);
+    assert(n == 510);
     assert(is_valid_utf8((const unsigned char *)out, n));
+    char too_long_zh[700];
+    off = 0;
+    for (int i = 0; i < 220; i++) {
+        memcpy(too_long_zh + off, "廣", 3);
+        off += 3;
+    }
+    too_long_zh[off] = '\0';
+    char out_big[700];
+    n = hk_tts_sanitize_text(too_long_zh, out_big, sizeof(out_big));
+    assert(n == 600 && n == HK_TTS_MAX_TEXT_BYTES);
+    assert(is_valid_utf8((const unsigned char *)out_big, n));
 
     /* Small caller cap (10 bytes -> max 9 bytes -> 3 chars). */
     char tiny[10];
@@ -156,10 +167,35 @@ static void test_builders(void)
     cJSON *f1 = parse_json(fish_no_voice);
     assert_json_str(f1, "text", "你好");
     assert_json_str(f1, "format", "mp3");
+    assert_json_str(f1, "latency", "low");
     assert_json_num(f1, "mp3_bitrate", 64.0);
+    assert(fabs(cJSON_GetObjectItem(f1, "temperature")->valuedouble - 0.7) < 1e-6);
+    const cJSON *p1 = cJSON_GetObjectItem(f1, "prosody");
+    assert(cJSON_IsObject(p1));
+    assert(fabs(cJSON_GetObjectItem(p1, "speed")->valuedouble - 1.0) < 1e-6);
     assert(cJSON_GetObjectItem(f1, "reference_id") == NULL);
     cJSON_Delete(f1);
     cJSON_free(fish_no_voice);
+
+    char *fish_ex = hk_tts_build_fish_body_ex("今日好開心", "v99", 115, "cheerful");
+    assert(fish_ex != NULL);
+    cJSON *fx = parse_json(fish_ex);
+    assert_json_str(fx, "text", "[cheerful] 今日好開心");
+    assert_json_str(fx, "reference_id", "v99");
+    assert_json_str(fx, "latency", "low");
+    assert(fabs(cJSON_GetObjectItem(fx, "temperature")->valuedouble - 0.85) < 1e-6);
+    assert(fabs(cJSON_GetObjectItem(cJSON_GetObjectItem(fx, "prosody"), "speed")->valuedouble - 1.15) < 1e-6);
+    cJSON_Delete(fx);
+    cJSON_free(fish_ex);
+
+    char *fish_whisper = hk_tts_build_fish_body_ex("細聲啲", "", 85, "whisper");
+    assert(fish_whisper != NULL);
+    cJSON *fw = parse_json(fish_whisper);
+    assert_json_str(fw, "text", "[whispering] 細聲啲");
+    assert(fabs(cJSON_GetObjectItem(fw, "temperature")->valuedouble - 0.6) < 1e-6);
+    assert(fabs(cJSON_GetObjectItem(cJSON_GetObjectItem(fw, "prosody"), "speed")->valuedouble - 0.85) < 1e-6);
+    cJSON_Delete(fw);
+    cJSON_free(fish_whisper);
 
     char *fish_voice = hk_tts_build_fish_body("食咗飯未", "abc123voice");
     assert(fish_voice != NULL);
@@ -179,6 +215,14 @@ static void test_builders(void)
                   "&lt;script&gt;&amp;&quot;&apos;ok"
                   "</voice></speak>") == 0);
 
+    sn = hk_tts_build_azure_ssml_ex("早唞", HK_AZURE_VOICE_MALE, 110, -5, ssml, sizeof(ssml));
+    assert(sn > 0 && sn == strlen(ssml));
+    assert(strcmp(ssml,
+                  "<speak version='1.0' xml:lang='zh-HK'>"
+                  "<voice name='zh-HK-WanLungNeural'>"
+                  "<prosody rate='+10%' pitch='-5%'>早唞</prosody>"
+                  "</voice></speak>") == 0);
+
     /* Bad voice_name values must be rejected outright. */
     assert(hk_tts_build_azure_ssml("hi", "zh-HK'><evil/>", ssml, sizeof(ssml)) == 0);
     assert(ssml[0] == '\0');
@@ -194,8 +238,16 @@ static void test_builders(void)
     assert_json_str(r1, "voice", "nova");
     assert_json_str(r1, "input", "早唞");
     assert_json_str(r1, "response_format", "mp3");
+    assert(fabs(cJSON_GetObjectItem(r1, "speed")->valuedouble - 1.0) < 1e-6);
     cJSON_Delete(r1);
     cJSON_free(relay);
+
+    char *relay_ex = hk_tts_build_relay_body_ex("快啲講", "tts-1-hd", "shimmer", 125);
+    assert(relay_ex != NULL);
+    cJSON *rx = parse_json(relay_ex);
+    assert(fabs(cJSON_GetObjectItem(rx, "speed")->valuedouble - 1.25) < 1e-6);
+    cJSON_Delete(rx);
+    cJSON_free(relay_ex);
 
     char *relay_def = hk_tts_build_relay_body("早唞", "", "");
     assert(relay_def != NULL);
@@ -381,9 +433,69 @@ static void test_router_state_machine(void)
     assert(hk_tts_test_speak() == false);
 }
 
+static void test_sentence_split_and_id3(void)
+{
+    const char *multi = "  你好嗎，今日天氣好好呀。我哋去飲茶啦！  ";
+    size_t off = 0;
+    size_t clen = 0;
+    size_t next = hk_tts_next_sentence(multi, off, 120, &clen);
+    assert(next > off && clen > 0);
+    assert(is_valid_utf8((const unsigned char *)(multi + (next - clen)), clen));
+    assert(clen == strlen("你好嗎，今日天氣好好呀。"));
+    assert(memcmp(multi + (next - clen), "你好嗎，今日天氣好好呀。", clen) == 0);
+    off = next;
+
+    next = hk_tts_next_sentence(multi, off, 120, &clen);
+    assert(next > off && clen == strlen("我哋去飲茶啦！"));
+    assert(memcmp(multi + (next - clen), "我哋去飲茶啦！", clen) == 0);
+    off = next;
+
+    next = hk_tts_next_sentence(multi, off, 120, &clen);
+    assert(next == 0 && clen == 0);
+
+    /* Decimal point must not split 25.5°C. */
+    const char *dec = "今日氣溫係25.5度好舒服。";
+    next = hk_tts_next_sentence(dec, 0, 120, &clen);
+    assert(next > 0 && clen == strlen(dec));
+
+    /* Long unpunctuated CJK splits strictly on UTF-8 boundary <= max_bytes. */
+    char long_zh[301];
+    size_t lpos = 0;
+    for (int i = 0; i < 100; i++) {
+        memcpy(long_zh + lpos, "廣", 3);
+        lpos += 3;
+    }
+    long_zh[lpos] = '\0';
+    off = 0;
+    size_t total_out = 0;
+    while ((next = hk_tts_next_sentence(long_zh, off, 50, &clen)) != 0) {
+        assert(clen > 0 && clen <= 50 && (clen % 3) == 0);
+        assert(is_valid_utf8((const unsigned char *)(long_zh + (next - clen)), clen));
+        total_out += clen;
+        off = next;
+    }
+    assert(total_out == 300);
+
+    /* ID3v2 header stripped across split reads (tag size = 5 bytes -> 15 bytes total). */
+    const uint8_t part1[12] = {'I', 'D', '3', 4, 0, 0, 0, 0, 0, 5, 'A', 'B'};
+    const uint8_t part2[7] = {'C', 'D', 'E', 0xFF, 0xFB, 0x50, 0x00};
+    size_t skip_rem = 0;
+    assert(hk_tts_strip_id3v2(part1, sizeof(part1), &skip_rem) == 12);
+    assert(skip_rem == 3);
+    assert(hk_tts_strip_id3v2(part2, sizeof(part2), &skip_rem) == 3);
+    assert(skip_rem == 0);
+    assert(part2[3] == 0xFF && part2[4] == 0xFB);
+
+    /* Non-ID3 MP3 passes through untouched. */
+    const uint8_t mp3[10] = {0xFF, 0xFB, 0x50, 0x00, 1, 2, 3, 4, 5, 6};
+    assert(hk_tts_strip_id3v2(mp3, sizeof(mp3), &skip_rem) == 0);
+    assert(skip_rem == 0);
+}
+
 int main(void)
 {
     test_sanitize();
+    test_sentence_split_and_id3();
     test_builders();
     test_ring();
     test_router_state_machine();

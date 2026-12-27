@@ -114,6 +114,45 @@ void hk_console_set_write_cb(bool (*cb)(const void *buf, size_t n))
     s_write_cb = cb;
 }
 
+static bool parse_int_strict(const char *s, int min_v, int max_v, bool allow_minus, int *out)
+{
+    if (!s || s[0] == '\0' || !out) {
+        return false;
+    }
+    bool neg = false;
+    size_t i = 0;
+    if (s[i] == '+') {
+        i++;
+    } else if (s[i] == '-') {
+        if (!allow_minus) {
+            return false;
+        }
+        neg = true;
+        i++;
+    }
+    if (s[i] == '\0') {
+        return false;
+    }
+    int acc = 0;
+    for (; s[i] != '\0'; i++) {
+        unsigned char c = (unsigned char)s[i];
+        if (c < '0' || c > '9') {
+            return false;
+        }
+        int d = (int)(c - '0');
+        if (acc > 100000) {
+            return false;
+        }
+        acc = acc * 10 + d;
+    }
+    int val = neg ? -acc : acc;
+    if (val < min_v || val > max_v) {
+        return false;
+    }
+    *out = val;
+    return true;
+}
+
 static char *status_json_alloc(const hk_voice_cfg_t *cfg)
 {
     cJSON *root = cJSON_CreateObject();
@@ -121,6 +160,7 @@ static char *status_json_alloc(const hk_voice_cfg_t *cfg)
         return NULL;
     }
 
+    const char *tone = cfg->tts_tone[0] != '\0' ? cfg->tts_tone : "neutral";
     bool ok = cJSON_AddStringToObject(root, "ui_lang", cfg->ui_zh_hk ? "zh_hk" : "en") != NULL &&
               cJSON_AddStringToObject(root, "stt", stt_mode_name(cfg->stt_mode)) != NULL &&
               cJSON_AddBoolToObject(root, "stt_key_set", cfg->stt_key[0] != '\0') != NULL &&
@@ -131,6 +171,9 @@ static char *status_json_alloc(const hk_voice_cfg_t *cfg)
               cJSON_AddStringToObject(root, "tts_voice", cfg->tts_voice) != NULL &&
               cJSON_AddStringToObject(root, "tts_region", cfg->tts_region) != NULL &&
               cJSON_AddStringToObject(root, "tts_url", cfg->tts_url) != NULL &&
+              cJSON_AddNumberToObject(root, "tts_speed", cfg->tts_speed) != NULL &&
+              cJSON_AddNumberToObject(root, "tts_pitch", cfg->tts_pitch) != NULL &&
+              cJSON_AddStringToObject(root, "tts_tone", tone) != NULL &&
               cJSON_AddBoolToObject(root, "hint", cfg->cantonese_hint) != NULL;
 
     char *json = ok ? cJSON_PrintUnformatted(root) : NULL;
@@ -243,6 +286,22 @@ bool hk_console_command(const char *cmd, const char *val, const char **res_out)
         res = val ? map_err(hk_voice_config_set_tts_region(val)) : "error: bad value";
     } else if (strcmp(cmd, "voice.tts_url") == 0) {
         res = val ? map_err(hk_voice_config_set_tts_url(val)) : "error: bad value";
+    } else if (strcmp(cmd, "voice.tts_speed") == 0) {
+        int spd = 0;
+        if (!parse_int_strict(val, HK_TTS_SPEED_MIN, HK_TTS_SPEED_MAX, false, &spd)) {
+            res = "error: bad value";
+        } else {
+            res = map_err(hk_voice_config_set_tts_speed((uint8_t)spd));
+        }
+    } else if (strcmp(cmd, "voice.tts_pitch") == 0) {
+        int pit = 0;
+        if (!parse_int_strict(val, HK_TTS_PITCH_MIN, HK_TTS_PITCH_MAX, true, &pit)) {
+            res = "error: bad value";
+        } else {
+            res = map_err(hk_voice_config_set_tts_pitch((int8_t)pit));
+        }
+    } else if (strcmp(cmd, "voice.tts_tone") == 0) {
+        res = val ? map_err(hk_voice_config_set_tts_tone(val)) : "error: bad value";
     } else if (strcmp(cmd, "voice.hint") == 0) {
         if (!val) {
             res = "error: bad value";

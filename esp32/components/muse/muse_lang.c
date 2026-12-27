@@ -644,8 +644,6 @@ const char *muse_lang_menu(const char *en)
 }
 
 #if !CONFIG_MUSE_UI_FREEINK
-LV_FONT_DECLARE(muse_font_cjk_noto_tc_16)
-
 const lv_font_t *muse_lang_montserrat(const lv_font_t *font)
 {
     static const lv_font_t *const BASES[] = {
@@ -670,7 +668,7 @@ const lv_font_t *muse_lang_montserrat(const lv_font_t *font)
         if (font == BASES[i]) {
             if (!copies[i].get_glyph_dsc) {
                 copies[i] = *font;
-                copies[i].fallback = &muse_font_cjk_noto_tc_16;
+                copies[i].fallback = muse_lang_cjk_font();
             }
             return &copies[i];
         }
@@ -713,6 +711,9 @@ LV_FONT_DECLARE(muse_font_cjk_noto_16)
 #elif CONFIG_MUSE_CJK_FONT_NOTO_TC
 LV_FONT_DECLARE(muse_font_cjk_noto_tc_16)
 #define LABEL_CJK_FONT muse_font_cjk_noto_tc_16
+#if CONFIG_MUSE_UI_LANG_BILINGUAL_HK
+LV_FONT_DECLARE(muse_font_hk_16)
+#endif
 #elif CONFIG_MUSE_CJK_FONT_24
 LV_FONT_DECLARE(muse_font_cjk_24)
 #define LABEL_CJK_FONT muse_font_cjk_24
@@ -720,6 +721,22 @@ LV_FONT_DECLARE(muse_font_cjk_24)
 LV_FONT_DECLARE(muse_font_cjk_16)
 #define LABEL_CJK_FONT muse_font_cjk_16
 #endif
+
+const lv_font_t *muse_lang_cjk_font(void)
+{
+#if CONFIG_MUSE_UI_LANG_BILINGUAL_HK && CONFIG_MUSE_CJK_FONT_NOTO_TC
+    static lv_font_t cjk_tc_hk;
+    if (!cjk_tc_hk.get_glyph_dsc) {
+        cjk_tc_hk = LABEL_CJK_FONT;
+        cjk_tc_hk.fallback = &muse_font_hk_16;
+    }
+    return &cjk_tc_hk;
+#elif CONFIG_MUSE_CJK_FONT
+    return &LABEL_CJK_FONT;
+#else
+    return NULL;
+#endif
+}
 
 const lv_font_t *muse_lang_label_font(const char *text, const lv_font_t *plain)
 {
@@ -732,7 +749,16 @@ const lv_font_t *muse_lang_label_font(const char *text, const lv_font_t *plain)
         static lv_font_t cjk_fb;
         if (!cjk_fb.get_glyph_dsc) {
             cjk_fb = LABEL_CJK_FONT;
+#if CONFIG_MUSE_UI_LANG_BILINGUAL_HK && CONFIG_MUSE_CJK_FONT_NOTO_TC
+            static lv_font_t hk_fb;
+            hk_fb = muse_font_hk_16;
 #if CONFIG_MUSE_LATIN_FONT
+            hk_fb.fallback = &muse_font_latin_16;
+#else
+            hk_fb.fallback = &lv_font_unscii_16;
+#endif
+            cjk_fb.fallback = &hk_fb;
+#elif CONFIG_MUSE_LATIN_FONT
             cjk_fb.fallback = &muse_font_latin_16;
 #else
             cjk_fb.fallback = &lv_font_unscii_16;
