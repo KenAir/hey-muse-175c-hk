@@ -24,5 +24,5 @@ idf_component_register(
     SRCS ${srcs}
     INCLUDE_DIRS "include"
     REQUIRES nvs_flash cjson freertos
-    PRIV_REQUIRES muse log
+    PRIV_REQUIRES muse log heap
 )

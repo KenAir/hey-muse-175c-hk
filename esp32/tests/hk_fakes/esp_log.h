@@ -16,7 +16,14 @@
 
 #pragma once
 
-#define ESP_LOGE(tag, fmt, ...) ((void)(tag), (void)(fmt))
-#define ESP_LOGW(tag, fmt, ...) ((void)(tag), (void)(fmt))
-#define ESP_LOGI(tag, fmt, ...) ((void)(tag), (void)(fmt))
-#define ESP_LOGD(tag, fmt, ...) ((void)(tag), (void)(fmt))
+static inline void hk_fake_log_sink(const char *tag, const char *fmt, ...)
+{
+    (void)tag;
+    (void)fmt;
+}
+
+#define ESP_LOGE(tag, ...) hk_fake_log_sink((tag), __VA_ARGS__)
+#define ESP_LOGW(tag, ...) hk_fake_log_sink((tag), __VA_ARGS__)
+#define ESP_LOGI(tag, ...) hk_fake_log_sink((tag), __VA_ARGS__)
+#define ESP_LOGD(tag, ...) hk_fake_log_sink((tag), __VA_ARGS__)
+#define ESP_LOGV(tag, ...) hk_fake_log_sink((tag), __VA_ARGS__)

@@ -160,6 +160,7 @@ static void test_nvs_failure_and_corrupt_seed(void)
     hk_fake_nvs_seed_u8("hk_voice", "tts_mode", 99);
     hk_fake_nvs_seed_str("hk_voice", "stt_key", "bad\r\nX-Evil: 1");
     hk_fake_nvs_seed_str("hk_voice", "stt_model", "");
+    hk_fake_nvs_seed_str("hk_voice", "tts_region", "../bad");
     hk_fake_nvs_seed_str("hk_voice", "tts_url", "http://evil.com/tts");
     assert(hk_voice_config_init() == ESP_OK);
     hk_voice_config_get(&cfg);
@@ -167,6 +168,7 @@ static void test_nvs_failure_and_corrupt_seed(void)
     assert(cfg.tts_mode == HK_TTS_FISH);
     assert(cfg.stt_key[0] == '\0');
     assert(strcmp(cfg.stt_model, HK_STT_DEFAULT_MODEL) == 0);
+    assert(strcmp(cfg.tts_region, HK_AZURE_DEFAULT_REGION) == 0);
     assert(cfg.tts_url[0] == '\0');
 }
 
@@ -273,6 +275,16 @@ static void test_console_commands_and_status(void)
     assert(hk_console_command("voice.tts_key", tts_secret, &res) && strcmp(res, "ok") == 0);
     assert(hk_console_command("voice.tts_model", "s3-pro", &res) && strcmp(res, "ok") == 0);
     assert(hk_console_command("voice.tts_voice", "voice\"with\\esc", &res) && strcmp(res, "ok") == 0);
+    assert(hk_console_command("voice.tts_region", "us-east-1", &res) && strcmp(res, "ok") == 0);
+    assert(hk_console_command("voice.tts_region", "", &res) && strcmp(res, "ok") == 0);
+    assert(hk_console_command("voice.tts_region", "EastAsia", &res) && strcmp(res, "error: bad value") == 0);
+    assert(hk_console_command("voice.tts_region", "east/asia", &res) && strcmp(res, "error: bad value") == 0);
+    assert(hk_console_command("voice.tts_region", "east.asia", &res) && strcmp(res, "error: bad value") == 0);
+    assert(hk_console_command("voice.tts_region", "east?asia", &res) && strcmp(res, "error: bad value") == 0);
+    assert(hk_console_command("voice.tts_region", "east asia", &res) && strcmp(res, "error: bad value") == 0);
+    assert(hk_console_command("voice.tts_region", "east\r\nasia", &res) && strcmp(res, "error: bad value") == 0);
+    assert(hk_console_command("voice.tts_region", "1234567890123456789012345", &res) &&
+           strcmp(res, "error: bad value") == 0);
     assert(hk_console_command("voice.tts_region", "eastasia", &res) && strcmp(res, "ok") == 0);
     assert(hk_console_command("voice.tts_url", "https://relay.example.com/tts", &res) &&
            strcmp(res, "ok") == 0);

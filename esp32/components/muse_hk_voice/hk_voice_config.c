@@ -45,6 +45,14 @@ static hk_voice_cfg_t s_cfg;
 static bool s_inited;
 static void (*s_lang_cb)(bool zh_hk);
 
+static void secure_zero(void *p, size_t n)
+{
+    volatile unsigned char *vp = (volatile unsigned char *)p;
+    while (n--) {
+        *vp++ = 0;
+    }
+}
+
 static void copy_str(char *dst, size_t cap, const char *src)
 {
     if (!dst || cap == 0) {
@@ -54,7 +62,31 @@ static void copy_str(char *dst, size_t cap, const char *src)
         dst[0] = '\0';
         return;
     }
-    snprintf(dst, cap, "%s", src);
+    size_t n = strlen(src);
+    if (n >= cap) {
+        n = cap - 1;
+    }
+    memcpy(dst, src, n);
+    dst[n] = '\0';
+}
+
+static bool region_valid(const char *s)
+{
+    if (!s) {
+        return false;
+    }
+    for (size_t i = 0;; i++) {
+        unsigned char c = (unsigned char)s[i];
+        if (c == '\0') {
+            return true;
+        }
+        if (i >= HK_REGION_MAX) {
+            return false;
+        }
+        if (!((c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || c == '-')) {
+            return false;
+        }
+    }
 }
 
 static bool parse_port(const char *p, size_t len)
@@ -376,7 +408,7 @@ esp_err_t hk_voice_config_init(void)
             copy_str(cfg.tts_voice, sizeof(cfg.tts_voice), tmp);
         }
 
-        if (nvs_load_str(h, KEY_TTS_REGION, tmp, HK_REGION_MAX + 1) && hk_voice_token_safe(tmp, HK_REGION_MAX)) {
+        if (nvs_load_str(h, KEY_TTS_REGION, tmp, HK_REGION_MAX + 1) && region_valid(tmp)) {
             copy_str(cfg.tts_region, sizeof(cfg.tts_region), tmp);
         }
 
@@ -389,6 +421,7 @@ esp_err_t hk_voice_config_init(void)
             cfg.cantonese_hint = (u8 != 0);
         }
 
+        secure_zero(tmp, sizeof(tmp));
         nvs_close(h);
         err = ESP_OK;
     } else if (err == ESP_ERR_NVS_NOT_FOUND) {
@@ -398,6 +431,7 @@ esp_err_t hk_voice_config_init(void)
     }
 
     s_cfg = cfg;
+    secure_zero(&cfg, sizeof(cfg));
     s_inited = true;
     lock_give();
     return err;
@@ -543,6 +577,9 @@ esp_err_t hk_voice_config_set_tts_voice(const char *voice)
 
 esp_err_t hk_voice_config_set_tts_region(const char *region)
 {
+    if (!region_valid(region)) {
+        return ESP_ERR_INVALID_ARG;
+    }
     return set_str_field(KEY_TTS_REGION, s_cfg.tts_region, sizeof(s_cfg.tts_region), region, HK_REGION_MAX, false);
 }
 

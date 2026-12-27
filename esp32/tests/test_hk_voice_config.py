@@ -39,6 +39,44 @@ SECRET_STT = "SUPER_SECRET_STT_VAL_9911"
 SECRET_TTS = "SUPER_SECRET_TTS_VAL_8822"
 
 
+LOG_CALL_RE = re.compile(r"\bESP_LOG[EWIDV]\s*\(")
+SECRET_IDENT_RE = re.compile(r"\b(?:stt_key|tts_key)\b")
+
+
+def find_secret_log_hits(source: str) -> list[str]:
+    """Return ESP_LOG* calls whose balanced argument list references stt_key/tts_key."""
+    hits: list[str] = []
+    n = len(source)
+    for match in LOG_CALL_RE.finditer(source):
+        i = match.end() - 1  # opening '('
+        depth = 0
+        in_str: str | None = None
+        escaped = False
+        while i < n:
+            ch = source[i]
+            if in_str is not None:
+                if escaped:
+                    escaped = False
+                elif ch == "\\":
+                    escaped = True
+                elif ch == in_str:
+                    in_str = None
+            else:
+                if ch in ('"', "'"):
+                    in_str = ch
+                elif ch == "(":
+                    depth += 1
+                elif ch == ")":
+                    depth -= 1
+                    if depth == 0:
+                        stmt = source[match.start() : i + 1]
+                        if SECRET_IDENT_RE.search(stmt):
+                            hits.append(stmt)
+                        break
+            i += 1
+    return hits
+
+
 def find_cc() -> list[str] | None:
     env_cc = os.environ.get("CC")
     if env_cc:
@@ -79,10 +117,20 @@ class HkVoiceStaticContractTest(unittest.TestCase):
             for term in forbidden:
                 self.assertNotIn(term, text, f"{path.name} contains forbidden {term}")
             if path.suffix == ".c":
-                for match in re.finditer(r"ESP_LOG[EWI]\([^;]+\);", text):
-                    stmt = match.group(0)
-                    self.assertNotIn("stt_key", stmt, f"potential key log in {path.name}: {stmt}")
-                    self.assertNotIn("tts_key", stmt, f"potential key log in {path.name}: {stmt}")
+                hits = find_secret_log_hits(text)
+                self.assertEqual(hits, [], f"potential key log in {path.name}: {hits}")
+
+    def test_secret_log_scanner_catches_known_bad(self) -> None:
+        bad_samples = (
+            'ESP_LOGW(TAG, "err; key=%s", stt_key);',
+            'ESP_LOGD(TAG, "%s", tts_key);',
+            'ESP_LOGV(TAG, "a)b; %s", cfg.stt_key);',
+        )
+        for sample in bad_samples:
+            with self.subTest(sample=sample):
+                self.assertEqual(len(find_secret_log_hits(sample)), 1)
+        clean_sample = 'ESP_LOGE(TAG, "ok; err=%d", (int)err);'
+        self.assertEqual(find_secret_log_hits(clean_sample), [])
 
     def test_public_headers_expose_required_symbols(self) -> None:
         cfg_h = (COMP / "include" / "hk_voice_config.h").read_text(encoding="utf-8")
@@ -134,6 +182,7 @@ class HkVoiceConfigHostTest(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmpdir:
             tmp = Path(tmpdir)
             binary = tmp / "hk_voice_config_harness"
+            san = sanitizer_flags()
             flags = [
                 *cc,
                 "-std=c11",
@@ -143,44 +192,52 @@ class HkVoiceConfigHostTest(unittest.TestCase):
                 "-Wextra",
                 "-Werror",
                 "-DHK_HOST_TEST",
-                *sanitizer_flags(),
+                *san,
                 "-I",
                 str(FAKES),
                 "-I",
                 str(COMP / "include"),
             ]
 
+            cjson_obj = tmp / "cjson.o"
             cjson_candidate = cjson_dir()
             if complete(cjson_candidate):
-                cjson_obj = tmp / "cjson.o"
-                res = subprocess.run(
-                    [
-                        *flags,
-                        "-I",
-                        str(cjson_candidate),
-                        "-Wno-deprecated-declarations",
-                        "-c",
-                        str(HOST_CJSON),
-                        "-o",
-                        str(cjson_obj),
-                    ],
-                    capture_output=True,
-                    text=True,
-                )
-                self.assertEqual(res.returncode, 0, res.stdout + res.stderr)
-                cjson_args = ["-I", str(cjson_candidate), str(cjson_obj)]
+                cjson_inc = str(cjson_candidate)
+                cjson_src = str(HOST_CJSON)
             else:
                 if os.environ.get("CI"):
                     self.fail(f"Real cJSON source not found at {cjson_candidate}")
-                cjson_args = ["-I", str(LINK_FAKES), str(LINK_FAKES / "cJSON.c")]
+                cjson_inc = str(LINK_FAKES)
+                cjson_src = str(LINK_FAKES / "cJSON.c")
+
+            res = subprocess.run(
+                [
+                    *cc,
+                    "-std=c11",
+                    "-w",
+                    *san,
+                    "-I",
+                    cjson_inc,
+                    "-c",
+                    cjson_src,
+                    "-o",
+                    str(cjson_obj),
+                ],
+                capture_output=True,
+                text=True,
+            )
+            self.assertEqual(res.returncode, 0, res.stdout + res.stderr)
 
             compile_cmd = [
                 *flags,
-                *cjson_args,
+                "-I",
+                cjson_inc,
                 str(ROOT / "tests" / "hk_voice_config_harness.c"),
                 str(FAKES / "hk_fake_nvs.c"),
                 str(COMP / "hk_voice_config.c"),
                 str(COMP / "hk_console.c"),
+                str(cjson_obj),
+                "-lm",
                 "-o",
                 str(binary),
             ]
