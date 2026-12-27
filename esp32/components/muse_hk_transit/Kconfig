@@ -1,0 +1,10 @@
+menu "Muse HK Real-Time Transit"
+    config MUSE_HK_TRANSIT
+        bool "Enable Hong Kong real-time transit ETA screen (KMB / Citybus / MTR)"
+        depends on MUSE_ENABLED
+        default n
+        help
+            Adds Screen 4 on touch panels displaying live DATA.GOV.HK arrival times
+            for KMB, Citybus, and MTR across 2 commute profiles (8 slots), on-device
+            bus/MTR route editor, Cantonese voice readout/query, and wired-USB console.
+endmenu
