@@ -24,5 +24,5 @@
 #define HK_AZURE_VOICE_MALE         "zh-HK-WanLungNeural"
 #define HK_AZURE_VOICE_FEMALE_2     "zh-HK-HiuGaaiNeural"
 #define HK_RELAY_DEFAULT_MODEL      "tts-1"
-#define HK_TEST_PHRASE_ZH_HK        "你好，我係你嘅廣東話 Muse 助理！"
+#define HK_TEST_PHRASE_ZH_HK        "你好，我係你的廣東話 Muse 助理！"
 #define HK_TEST_PHRASE_EN           "Hello, your Cantonese Muse assistant is ready."

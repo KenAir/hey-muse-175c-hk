@@ -764,6 +764,17 @@ menu "Muse"
                 latest-reply page.
     endchoice
 
+    config MUSE_UI_LANG_BILINGUAL_HK
+        bool "Runtime Hong Kong Traditional Chinese / English bilingual UI"
+        depends on MUSE_ENABLED && MUSE_UI_LANG_EN && MUSE_CJK_FONT_NOTO_TC && !MUSE_UI_FREEINK
+        default n
+        help
+            Enables runtime switching between Hong Kong Traditional Chinese
+            (zh-HK) and English for status headers, captions, menus, and
+            touch settings pages using Noto Sans TC 16 px as a Montserrat
+            fallback. Leaves English-only, Vietnamese, and Brazilian
+            Portuguese builds unchanged.
+
     choice MUSE_JC3248W535_MIC
         prompt "JC3248W535: added microphone"
         depends on MUSE_BOARD_GUITION_JC3248W535

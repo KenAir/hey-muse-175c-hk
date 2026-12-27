@@ -1,0 +1,212 @@
+{
+  "version": 1,
+  "entries": [
+    {
+      "source": "Wake word",
+      "target": "喚醒詞",
+      "kind": "term",
+      "locked": true,
+      "aliases": [],
+      "note": "HK UI terminology",
+      "usage_count": 0
+    },
+    {
+      "source": "Microphone",
+      "target": "咪高峰",
+      "kind": "term",
+      "locked": true,
+      "aliases": ["Mic"],
+      "note": "HK standard term; short label uses 咪高峰",
+      "usage_count": 0
+    },
+    {
+      "source": "Speaker",
+      "target": "喇叭",
+      "kind": "term",
+      "locked": true,
+      "aliases": [],
+      "note": "HK UI term (not 揚聲器)",
+      "usage_count": 0
+    },
+    {
+      "source": "Pairing code",
+      "target": "配對碼",
+      "kind": "term",
+      "locked": true,
+      "aliases": [],
+      "note": "BLE pairing card",
+      "usage_count": 0
+    },
+    {
+      "source": "Battery",
+      "target": "電量",
+      "kind": "term",
+      "locked": true,
+      "aliases": ["Batt"],
+      "note": "Consistent battery label",
+      "usage_count": 0
+    },
+    {
+      "source": "Voice notes",
+      "target": "語音訊息",
+      "kind": "term",
+      "locked": true,
+      "aliases": ["voice note"],
+      "note": "Voice note mode",
+      "usage_count": 0
+    },
+    {
+      "source": "Brightness",
+      "target": "亮度",
+      "kind": "term",
+      "locked": true,
+      "aliases": [],
+      "note": "Display brightness",
+      "usage_count": 0
+    },
+    {
+      "source": "Auto-sleep",
+      "target": "自動休眠",
+      "kind": "term",
+      "locked": true,
+      "aliases": [],
+      "note": "Display sleep timeout",
+      "usage_count": 0
+    },
+    {
+      "source": "Language & Voice",
+      "target": "語言與語音",
+      "kind": "term",
+      "locked": true,
+      "aliases": [],
+      "note": "Workshop Settings page title",
+      "usage_count": 0
+    },
+    {
+      "source": "UI Language",
+      "target": "介面語言",
+      "kind": "term",
+      "locked": true,
+      "aliases": [],
+      "note": "Runtime bilingual toggle",
+      "usage_count": 0
+    },
+    {
+      "source": "Voice TTS",
+      "target": "廣東話朗讀",
+      "kind": "term",
+      "locked": true,
+      "aliases": [],
+      "note": "TTS router provider selector",
+      "usage_count": 0
+    },
+    {
+      "source": "Speech STT",
+      "target": "廣東話識別",
+      "kind": "term",
+      "locked": true,
+      "aliases": [],
+      "note": "STT provider selector",
+      "usage_count": 0
+    },
+    {
+      "source": "Test Voice",
+      "target": "測試發聲",
+      "kind": "term",
+      "locked": true,
+      "aliases": [],
+      "note": "Local TTS self-test button",
+      "usage_count": 0
+    },
+    {
+      "source": "Settings",
+      "target": "設定",
+      "kind": "term",
+      "locked": true,
+      "aliases": [],
+      "note": "HK term (not 設置)",
+      "usage_count": 0
+    },
+    {
+      "source": "Menu",
+      "target": "選單",
+      "kind": "term",
+      "locked": true,
+      "aliases": ["MENU"],
+      "note": "HK term (not 菜單)",
+      "usage_count": 0
+    },
+    {
+      "source": "Screen",
+      "target": "螢幕",
+      "kind": "term",
+      "locked": true,
+      "aliases": [],
+      "note": "HK term (not 屏幕)",
+      "usage_count": 0
+    },
+    {
+      "source": "Network",
+      "target": "網絡",
+      "kind": "term",
+      "locked": true,
+      "aliases": ["network"],
+      "note": "HK term (not 網路/网络)",
+      "usage_count": 0
+    },
+    {
+      "source": "Save",
+      "target": "儲存",
+      "kind": "term",
+      "locked": true,
+      "aliases": ["Saved"],
+      "note": "HK term (not 保存)",
+      "usage_count": 0
+    },
+    {
+      "source": "Default",
+      "target": "預設",
+      "kind": "term",
+      "locked": true,
+      "aliases": [],
+      "note": "HK term (not 默認)",
+      "usage_count": 0
+    },
+    {
+      "source": "Bluetooth",
+      "target": "藍牙",
+      "kind": "term",
+      "locked": true,
+      "aliases": [],
+      "note": "Traditional Chinese standard",
+      "usage_count": 0
+    },
+    {
+      "source": "Restart",
+      "target": "重新啟動",
+      "kind": "term",
+      "locked": true,
+      "aliases": [],
+      "note": "Device reboot label",
+      "usage_count": 0
+    },
+    {
+      "source": "Pairing",
+      "target": "配對",
+      "kind": "term",
+      "locked": true,
+      "aliases": ["Pair"],
+      "note": "BLE/Muse pairing",
+      "usage_count": 0
+    },
+    {
+      "source": "Server",
+      "target": "主機",
+      "kind": "term",
+      "locked": true,
+      "aliases": [],
+      "note": "Concise HK label for circular screen",
+      "usage_count": 0
+    }
+  ]
+}

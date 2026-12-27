@@ -23,6 +23,8 @@ SAFE_SDKCONFIG = "\n".join([
     "CONFIG_MUSE_HK_VOICE=y",
     "CONFIG_MUSE_CJK_FONT_NOTO_TC=y",
     "CONFIG_MUSE_WAKEWORD_ENABLE=y",
+    "CONFIG_MUSE_UI_LANG_BILINGUAL_HK=y",
+    "CONFIG_MUSE_TAP_TO_INTERRUPT=y",
 ])
 
 SAFE_FLASHER_ARGS = {
@@ -161,6 +163,22 @@ class Verify175cSafetyTest(unittest.TestCase):
         bad_fa["extra_esptool_args"]["chip"] = "esp32c6"
         errors = self._run_case(SAFE_SDKCONFIG, bad_fa, 2_500_000)
         self.assertTrue(any("esp32c6" in e or "chip" in e for e in errors), errors)
+
+    def test_requires_bilingual_hk_and_tap_to_interrupt(self) -> None:
+        bad = SAFE_SDKCONFIG.replace(
+            "CONFIG_MUSE_UI_LANG_BILINGUAL_HK=y",
+            "# CONFIG_MUSE_UI_LANG_BILINGUAL_HK is not set",
+        ).replace(
+            "CONFIG_MUSE_TAP_TO_INTERRUPT=y",
+            "# CONFIG_MUSE_TAP_TO_INTERRUPT is not set",
+        )
+        errors = self._run_case(bad, SAFE_FLASHER_ARGS, 2_500_000)
+        self.assertTrue(
+            any("CONFIG_MUSE_UI_LANG_BILINGUAL_HK" in e for e in errors), errors
+        )
+        self.assertTrue(
+            any("CONFIG_MUSE_TAP_TO_INTERRUPT" in e for e in errors), errors
+        )
 
     def test_rejects_wrong_board(self) -> None:
         bad = SAFE_SDKCONFIG.replace(

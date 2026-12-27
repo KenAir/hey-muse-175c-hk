@@ -45,6 +45,21 @@ const char *muse_lang_message(const char *en);
  * touch boards the settings pages. */
 const char *muse_lang_menu(const char *en);
 
+/* Runtime toggle for Hong Kong Traditional Chinese / English bilingual UI. */
+#if CONFIG_MUSE_UI_LANG_BILINGUAL_HK
+void muse_lang_set_zh_hk(bool on);
+bool muse_lang_is_zh_hk(void);
+#else
+static inline void muse_lang_set_zh_hk(bool on)
+{
+    (void)on;
+}
+static inline bool muse_lang_is_zh_hk(void)
+{
+    return false;
+}
+#endif
+
 /* True if `text` has accented letters and all of them are ones the screen
  * language's fonts draw, so it can be shown as it is rather than folded to
  * ASCII (muse_text_showable). Always false in English. */

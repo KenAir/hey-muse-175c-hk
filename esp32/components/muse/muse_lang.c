@@ -22,6 +22,9 @@
 
 #include "muse_text.h"
 #include "sdkconfig.h"
+#if CONFIG_MUSE_UI_LANG_BILINGUAL_HK
+#include <stdatomic.h>
+#endif
 #if !CONFIG_MUSE_UI_FREEINK
 #include "lvgl.h"
 #endif
@@ -600,6 +603,81 @@ const lv_font_t *muse_lang_montserrat(const lv_font_t *font)
     }
     return font;
 }
+#elif CONFIG_MUSE_UI_LANG_BILINGUAL_HK
+static atomic_bool s_zh_hk = true;
+
+void muse_lang_set_zh_hk(bool on)
+{
+    atomic_store(&s_zh_hk, on);
+}
+
+bool muse_lang_is_zh_hk(void)
+{
+    return atomic_load(&s_zh_hk);
+}
+
+#include "muse_lang_zh_hk.inc"
+
+static const char *lookup(const muse_lang_entry_t *t, size_t n, const char *en)
+{
+    for (size_t i = 0; i < n; i++) {
+        if (!strcmp(t[i].en, en)) {
+            return t[i].text;
+        }
+    }
+    return en;
+}
+
+const char *muse_lang_status(const char *en)
+{
+    return atomic_load(&s_zh_hk) ? lookup(STATUS, sizeof(STATUS) / sizeof(STATUS[0]), en) : en;
+}
+
+const char *muse_lang_message(const char *en)
+{
+    return atomic_load(&s_zh_hk) ? lookup(MESSAGES, sizeof(MESSAGES) / sizeof(MESSAGES[0]), en) : en;
+}
+
+const char *muse_lang_menu(const char *en)
+{
+    return atomic_load(&s_zh_hk) ? lookup(MENU, sizeof(MENU) / sizeof(MENU[0]), en) : en;
+}
+
+#if !CONFIG_MUSE_UI_FREEINK
+LV_FONT_DECLARE(muse_font_cjk_noto_tc_16)
+
+const lv_font_t *muse_lang_montserrat(const lv_font_t *font)
+{
+    static const lv_font_t *const BASES[] = {
+#if LV_FONT_MONTSERRAT_12
+        &lv_font_montserrat_12,
+#endif
+#if LV_FONT_MONTSERRAT_14
+        &lv_font_montserrat_14,
+#endif
+#if LV_FONT_MONTSERRAT_16
+        &lv_font_montserrat_16,
+#endif
+#if LV_FONT_MONTSERRAT_20
+        &lv_font_montserrat_20,
+#endif
+#if LV_FONT_MONTSERRAT_28
+        &lv_font_montserrat_28,
+#endif
+    };
+    static lv_font_t copies[sizeof(BASES) / sizeof(BASES[0])];
+    for (size_t i = 0; i < sizeof(BASES) / sizeof(BASES[0]); i++) {
+        if (font == BASES[i]) {
+            if (!copies[i].get_glyph_dsc) {
+                copies[i] = *font;
+                copies[i].fallback = &muse_font_cjk_noto_tc_16;
+            }
+            return &copies[i];
+        }
+    }
+    return font;
+}
+#endif
 #else
 const char *muse_lang_status(const char *en)
 {
@@ -706,6 +784,8 @@ bool muse_lang_showable(const char *text)
         }
     }
     return accented;
+#elif CONFIG_MUSE_UI_LANG_BILINGUAL_HK
+    return muse_text_has_cjk(text);
 #else
     (void)text;
     return false;

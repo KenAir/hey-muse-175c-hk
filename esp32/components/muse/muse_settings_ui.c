@@ -210,7 +210,7 @@ static void scale_geometry(void)
      * values (back arrow, check marks, Wi-Fi, refresh, charge) come from
      * LVGL's built-in Montserrat, which carries them. */
     static lv_font_t title_fb, label_fb, value_fb;
-    const lv_font_t *sym = sh >= 400 ? &lv_font_montserrat_20 : &lv_font_montserrat_16;
+    const lv_font_t *sym = muse_lang_montserrat(sh >= 400 ? &lv_font_montserrat_20 : &lv_font_montserrat_16);
     title_fb = *type->title;
     label_fb = *type->label;
     value_fb = *type->value;
@@ -386,9 +386,9 @@ static lv_obj_t *s_text_back;
 
 /* ---------- building blocks ---------- */
 
-/* Screen text in Brazilian Portuguese (muse_lang.c); the other languages
- * keep these pages in English. */
-#if CONFIG_MUSE_UI_LANG_PT_BR
+/* Screen text in Brazilian Portuguese or runtime HK Traditional Chinese
+ * (muse_lang.c); the other languages keep these pages in English. */
+#if CONFIG_MUSE_UI_LANG_PT_BR || CONFIG_MUSE_UI_LANG_BILINGUAL_HK
 #define T(en) muse_lang_menu(en)
 #else
 #define T(en) (en)
@@ -406,8 +406,8 @@ static bool wide_layout(void)
 
 static const lv_font_t *settings_font(const lv_font_t *font)
 {
-#if CONFIG_MUSE_UI_LANG_PT_BR
-    /* unscii has no accented letters: Montserrat 16 with the Portuguese ones. */
+#if CONFIG_MUSE_UI_LANG_PT_BR || CONFIG_MUSE_UI_LANG_BILINGUAL_HK
+    /* unscii has no accented/CJK letters: Montserrat 16 with language fallback. */
     if (font == &lv_font_unscii_16) {
         font = &lv_font_montserrat_16;
     }
@@ -427,9 +427,9 @@ static const lv_font_t *settings_font(const lv_font_t *font)
 /* A label's font with the screen language's letters, at the size given. */
 static const lv_font_t *lang_font(const lv_font_t *font)
 {
-#if CONFIG_MUSE_UI_LANG_PT_BR
+#if CONFIG_MUSE_UI_LANG_PT_BR || CONFIG_MUSE_UI_LANG_BILINGUAL_HK
     if (font == &lv_font_unscii_16) {
-        font = &lv_font_montserrat_16;   /* unscii has no accented letters */
+        font = &lv_font_montserrat_16;   /* unscii has no accented/CJK letters */
     }
 #endif
     return muse_lang_montserrat(font);
@@ -4108,6 +4108,30 @@ static void on_voice_lang(lv_event_t *e)
         return;
     }
     s_voice_ops->set_ui_zh_hk(!s_voice_ops->get_ui_zh_hk());
+#if CONFIG_MUSE_UI_LANG_BILINGUAL_HK
+    if (s_tile) {
+        lv_obj_t *old_home = s_home;
+        lv_obj_t *old_voice = s_voice;
+        s_home = NULL;
+        s_voice = NULL;
+        if (old_home) {
+            drop(old_home);
+        }
+        if (old_voice) {
+            drop(old_voice);
+        }
+        build_home(s_tile);
+        build_voice_page(s_tile);
+        if (s_home) {
+            tick_home();
+        }
+        lv_obj_remove_flag(s_voice, LV_OBJ_FLAG_HIDDEN);
+        s_current = s_voice;
+        s_page = &VOICE;
+        muse_ui_set_swipe_enabled(false);
+        return;
+    }
+#endif
     tick_voice();
 }
 
