@@ -168,6 +168,39 @@ limitations under the License.
     }
     .lang button[aria-pressed="true"] { background: var(--accent); color: var(--accent-text); font-weight: 600; }
     .note:empty { display: none; }
+
+    .avatar-studio {
+      display: grid; grid-template-columns: minmax(0, 1fr) 240px; gap: 1.25rem; align-items: start;
+      margin-top: 0.75rem;
+    }
+    @media (max-width: 640px) {
+      .avatar-studio { grid-template-columns: 1fr; }
+    }
+    .avatar-tabs { display: flex; flex-wrap: wrap; gap: 0.5rem; margin-bottom: 0.85rem; }
+    .avatar-panel { padding: 0.75rem 0.9rem; background: var(--sub-bg); border-radius: 10px; }
+    .avatar-panel .field:first-child { margin-top: 0; }
+    .avatar-dropzone {
+      border: 2px dashed var(--line); border-radius: 10px; padding: 0.85rem;
+      background: var(--bg); transition: border-color 0.15s, background 0.15s;
+    }
+    .avatar-dropzone.dragover { border-color: var(--accent); background: var(--sub-bg); }
+    .avatar-dropzone input[type="file"] { width: 100%; margin-top: 0.5rem; font: inherit; font-size: 0.875rem; }
+    .avatar-preview-col { display: flex; flex-direction: column; align-items: center; gap: 0.7rem; }
+    .avatar-bezel {
+      width: 220px; height: 220px; border-radius: 50%;
+      background: radial-gradient(circle at 35% 30%, #1d222c, #07080c 72%);
+      border: 4px solid #3a404c;
+      box-shadow: inset 0 0 18px rgb(0 0 0 / 0.85), 0 8px 22px rgb(0 0 0 / 0.25);
+      display: grid; place-items: center; overflow: hidden;
+    }
+    #avatar-preview {
+      width: 192px; height: 192px; border-radius: 50%;
+      image-rendering: pixelated; image-rendering: crisp-edges;
+    }
+    .avatar-actions { display: flex; flex-wrap: wrap; justify-content: center; gap: 0.35rem; }
+    .avatar-actions button[aria-pressed="true"] { background: var(--accent); color: var(--accent-text); }
+    .avatar-pack-info { text-align: center; margin: 0; font-variant-numeric: tabular-nums; }
+    #avatar-progress { width: 100%; height: 0.65rem; margin-top: 0.75rem; accent-color: var(--accent); }
   </style>
 </head>
 <body>
@@ -228,7 +261,7 @@ limitations under the License.
         <p class="note" data-i18n="install.dialogLanguage">注意：底層安裝視窗介面為英文。</p>
         <p class="note" id="install-dialog-failed" hidden data-i18n="install.dialogFailed">無法載入燒錄元件，請重新整理頁面再試。</p>
         <p id="install-status" class="status" role="status"></p>
-        <p id="settings-holds-port" class="note" hidden data-i18n="install.holdsPort">步驟 4「機身微調」或步驟 3「語音精靈」正佔用 USB 連接埠，請先完成操作或斷開連線。</p>
+        <p id="settings-holds-port" class="note" hidden data-i18n="install.holdsPort">步驟 3「語音精靈」、步驟 4「機身微調」或步驟 5「造型工坊」正佔用 USB 連接埠，請先完成操作或斷開連線。</p>
         <div class="log-row">
           <button id="save-log" class="button secondary" type="button" data-i18n="log.save">下載紀錄（已遮蔽金鑰）</button>
           <span class="note" data-i18n="log.note">遇到問題？可下載本頁紀錄附喺回報入面。所有 SDK Token、Gemini Key 及 TTS Key 均只會以長度及雜湊指紋顯示。</span>
@@ -276,7 +309,7 @@ limitations under the License.
         <button id="check-version" class="button secondary" type="button" data-i18n="already.checkVersion" disabled>檢查版本</button>
       </div>
       <p class="note" id="token-unsupported" hidden data-i18n="install.unsupported">你的瀏覽器不支援 Web Serial。請使用桌面版 Chrome 或 Edge。</p>
-      <p class="note" id="settings-holds-token" hidden data-i18n="already.holds">請先斷開步驟 4「機身微調」或等候步驟 3「語音精靈」完成。</p>
+      <p class="note" id="settings-holds-token" hidden data-i18n="already.holds">請先斷開步驟 4「機身微調」或等候步驟 3／步驟 5 完成。</p>
       <p id="token-status" class="status" role="status"></p>
     </details>
 
@@ -346,6 +379,7 @@ limitations under the License.
               <p class="note" id="voice-tts-key-note" data-i18n="voice.ttsKeyNoteOptional">選填密碼／API Key：若 Worker 或自訂 Relay 無設密碼可留空；留空亦會保留裝置內已儲存的金鑰。</p>
               <label class="checkbox"><input type="checkbox" id="voice-tts-key-clear"> <span data-i18n="voice.clearSavedKey">清除裝置內已儲存的金鑰</span></label>
             </div>
+            <p class="warning" id="voice-tts-switch-warn" hidden data-i18n="voice.ttsSwitchWarn">你切換了發聲引擎，裝置只儲存一組共用金鑰，請重新貼上新引擎的 API Key／密碼！</p>
 
             <div class="voice-group" id="voice-tts-minimax-fields" hidden>
               <label class="field" for="voice-minimax-model" data-i18n="voice.minimaxModelLabel">MiniMax 模型</label>
@@ -470,7 +504,7 @@ limitations under the License.
           </div>
         </form>
         <p class="note" id="voice-unsupported" hidden data-i18n="install.unsupported">你的瀏覽器不支援 Web Serial。請使用桌面版 Chrome 或 Edge。</p>
-        <p class="note" id="settings-holds-voice" hidden data-i18n="voice.holds">請先斷開步驟 4「機身微調」或等候其他 USB 操作完成。</p>
+        <p class="note" id="settings-holds-voice" hidden data-i18n="voice.holds">請先斷開步驟 4「機身微調」或等候步驟 5／其他 USB 操作完成。</p>
         <p id="voice-status" class="status" role="status"></p>
       </div>
     </section>
@@ -540,6 +574,116 @@ limitations under the License.
             <li data-i18n="checklist.step3">喺 Muse App 內連結 Gmail / 帳戶授權，然後對裝置講「Hey Muse」測試對話。</li>
             <li data-i18n="checklist.step4">離開共用 MacBook 前，請按步驟 2 的「一鍵清除本頁所有輸入的金鑰」。</li>
           </ol>
+        </div>
+      </div>
+    </section>
+
+    <section class="card step" id="step-avatar">
+      <div class="step-head">
+        <span class="badge">5</span>
+        <h2 data-i18n="avatar.heading">Muse 造型工坊（電子寵物換衫／DIY 上傳圖片）</h2>
+      </div>
+      <div class="step-body">
+        <p class="note" data-i18n="avatar.intro">需要步驟 1 韌體（已啟用像素造型）及已完成步驟 2 配對的裝置。所有轉換均於瀏覽器本機完成，相片絕唔會上傳到任何伺服器；隨時可還原內建 Muse 造型。</p>
+        <div class="avatar-studio">
+          <div class="avatar-controls">
+            <div class="avatar-tabs" role="tablist">
+              <button id="avatar-tab-pet" class="button small" type="button" role="tab" aria-selected="true" aria-controls="avatar-pet-panel" data-i18n="avatar.tabPet">電子寵物換衫</button>
+              <button id="avatar-tab-upload" class="button secondary small" type="button" role="tab" aria-selected="false" aria-controls="avatar-upload-panel" data-i18n="avatar.tabUpload">DIY 上傳自己圖片</button>
+            </div>
+
+            <div class="avatar-panel" id="avatar-pet-panel" role="tabpanel" aria-labelledby="avatar-tab-pet">
+              <label class="field" for="avatar-pet" data-i18n="avatar.petLabel">選擇寵物</label>
+              <select id="avatar-pet">
+                <option value="panda" selected data-i18n="avatar.pet.panda">熊貓 BB（大熊貓寶寶）</option>
+                <option value="red_panda" data-i18n="avatar.pet.red_panda">小熊貓（九節狼）</option>
+                <option value="cat" data-i18n="avatar.pet.cat">經典小貓</option>
+                <option value="shiba" data-i18n="avatar.pet.shiba">柴犬阿柴</option>
+                <option value="astronaut" data-i18n="avatar.pet.astronaut">小太空人</option>
+              </select>
+
+              <label class="field" for="avatar-hat" data-i18n="avatar.hatLabel">頭飾 / 帽子</label>
+              <select id="avatar-hat">
+                <option value="none" selected data-i18n="avatar.hat.none">無</option>
+                <option value="bucket" data-i18n="avatar.hat.bucket">漁夫帽</option>
+                <option value="crown" data-i18n="avatar.hat.crown">皇冠</option>
+                <option value="catears" data-i18n="avatar.hat.catears">貓耳頭箍</option>
+                <option value="santa" data-i18n="avatar.hat.santa">聖誕帽</option>
+              </select>
+
+              <label class="field" for="avatar-wear" data-i18n="avatar.wearLabel">配飾 / 穿戴</label>
+              <select id="avatar-wear">
+                <option value="none" selected data-i18n="avatar.wear.none">無</option>
+                <option value="shades" data-i18n="avatar.wear.shades">黑超墨鏡</option>
+                <option value="glasses" data-i18n="avatar.wear.glasses">圓框眼鏡</option>
+                <option value="bowtie" data-i18n="avatar.wear.bowtie">紅煲呔</option>
+                <option value="scarf" data-i18n="avatar.wear.scarf">格仔頸巾</option>
+              </select>
+
+              <label class="field" for="avatar-palette" data-i18n="avatar.paletteLabel">配色主題</label>
+              <select id="avatar-palette">
+                <option value="classic" selected data-i18n="avatar.palette.classic">經典原色</option>
+                <option value="sakura" data-i18n="avatar.palette.sakura">粉紅甜美</option>
+                <option value="mint" data-i18n="avatar.palette.mint">薄荷清新</option>
+                <option value="cyber" data-i18n="avatar.palette.cyber">暗夜賽博</option>
+              </select>
+            </div>
+
+            <div class="avatar-panel" id="avatar-upload-panel" role="tabpanel" aria-labelledby="avatar-tab-upload" hidden>
+              <div id="avatar-dropzone" class="avatar-dropzone">
+                <p class="note" data-i18n="avatar.dropHint">拖放 PNG / JPEG / WebP 圖片到此處，或按下方按鈕揀選檔案。</p>
+                <label class="field" for="avatar-file" data-i18n="avatar.fileLabel">揀選圖片檔案</label>
+                <input id="avatar-file" type="file" accept="image/png,image/jpeg,image/webp">
+              </div>
+
+              <label class="field" for="avatar-profile" data-i18n="avatar.profileLabel">解析度</label>
+              <select id="avatar-profile">
+                <option value="96" selected data-i18n="avatar.profile.96">96×96 精細推薦（約 18 KB）</option>
+                <option value="64" data-i18n="avatar.profile.64">64×64 復古像素（約 8 KB）</option>
+              </select>
+
+              <label class="field" for="avatar-colors" data-i18n="avatar.colorsLabel">色彩數量</label>
+              <select id="avatar-colors">
+                <option value="48" selected data-i18n="avatar.colors.48">48 色（推薦）</option>
+                <option value="64" data-i18n="avatar.colors.64">64 色（最高畫質）</option>
+                <option value="24" data-i18n="avatar.colors.24">24 色（復古）</option>
+              </select>
+
+              <label class="field" for="avatar-fit" data-i18n="avatar.fitLabel">縮放裁切方式</label>
+              <select id="avatar-fit">
+                <option value="contain" selected data-i18n="avatar.fit.contain">完整置中（不裁切）</option>
+                <option value="cover" data-i18n="avatar.fit.cover">填滿圓形螢幕</option>
+              </select>
+
+              <label class="checkbox"><input type="checkbox" id="avatar-remove-white" checked> <span data-i18n="avatar.removeWhite">一鍵自動去白底（保留公仔內部白色）</span></label>
+              <label class="checkbox"><input type="checkbox" id="avatar-dither" checked> <span data-i18n="avatar.dither">抖動柔順漸層（Dither）</span></label>
+            </div>
+
+            <div class="button-row">
+              <button id="avatar-install" class="button" type="button" data-i18n="avatar.install" disabled>寫入造型到裝置</button>
+              <button id="avatar-restore" class="button secondary" type="button" data-i18n="avatar.restore" disabled>還原內建 Muse 造型</button>
+              <button id="avatar-download" class="button secondary" type="button" data-i18n="avatar.download" disabled>下載 .mspix 檔</button>
+            </div>
+            <progress id="avatar-progress" max="100" value="0" hidden></progress>
+            <p class="note" id="avatar-unsupported" hidden data-i18n="install.unsupported">你的瀏覽器不支援 Web Serial。請使用桌面版 Chrome 或 Edge。</p>
+            <p class="note" id="settings-holds-avatar" hidden data-i18n="avatar.holds">請先斷開步驟 4「機身微調」或等候步驟 3／其他 USB 操作完成。</p>
+            <p id="avatar-status" class="status" role="status"></p>
+          </div>
+
+          <div class="avatar-preview-col">
+            <div class="avatar-bezel">
+              <canvas id="avatar-preview" width="192" height="192"></canvas>
+            </div>
+            <div class="avatar-actions" id="avatar-preview-actions">
+              <button type="button" class="button secondary small" data-avatar-action="idle" aria-pressed="true" data-i18n="avatar.action.idle">待機</button>
+              <button type="button" class="button secondary small" data-avatar-action="listening" aria-pressed="false" data-i18n="avatar.action.listening">聆聽</button>
+              <button type="button" class="button secondary small" data-avatar-action="thinking" aria-pressed="false" data-i18n="avatar.action.thinking">思考</button>
+              <button type="button" class="button secondary small" data-avatar-action="speaking" aria-pressed="false" data-i18n="avatar.action.speaking">說話</button>
+              <button type="button" class="button secondary small" data-avatar-action="tap" aria-pressed="false" data-i18n="avatar.action.tap">輕拍</button>
+            </div>
+            <p class="note avatar-pack-info" id="avatar-upload-preview-note" hidden data-i18n="avatar.uploadPreviewNote">靜態圖片預覽（裝置上會隨狀態顯示呼吸及動作特效）</p>
+            <p class="note avatar-pack-info" id="avatar-pack-info"></p>
+          </div>
         </div>
       </div>
     </section>

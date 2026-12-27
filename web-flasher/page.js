@@ -38,6 +38,9 @@ import {
 import {
   LocalizedError, hasString, initLanguage, language, message, render, renderRich, setLanguage, t, translatePage,
 } from "./i18n.js";
+import { encodeMspix01, quantizeFrame, removeWhiteBackground } from "./avatar-pack.js";
+import { compilePetPack } from "./avatar-pets.js";
+import { AvatarUploadSession } from "./avatar-upload.js";
 
 // The whole session's log, for the Save log button: ESP Web Tools'
 // and esptool-js's console output, the install's states, the version
@@ -84,8 +87,8 @@ const button = $("install");
 const tokenInput = $("token");
 const allPorts = $("all-ports");
 const pacing = "SerialPort" in window ? installPacedSerial(SerialPort) : null;
-// Without Web Serial the token, voice and settings buttons stay off: these notes say why.
-for (const id of ["token-unsupported", "voice-unsupported", "settings-unsupported"]) {
+// Without Web Serial the token, voice, settings and avatar buttons stay off: these notes say why.
+for (const id of ["token-unsupported", "voice-unsupported", "settings-unsupported", "avatar-unsupported"]) {
   const note = $(id);   // absent from an older cached index.html
   if (!note || pacing) continue;
   note.dataset.i18n = window.isSecureContext === false ? "install.notAllowed" : "install.unsupported";
@@ -322,6 +325,9 @@ if (token()) select.focus();
 let tokenSending = false;
 let voiceRunning = false;
 let activeVoiceSession = null;
+let avatarRunning = false;
+let activeAvatarSession = null;
+let avatarPack = null;
 // Sends the token over `port`, the one picked for this send and no other,
 // saying how it goes in statusEl. `says` gives what to say while sending,
 // once the gadget stored it and on a failure (the install step names the
@@ -905,38 +911,48 @@ const renderSettings = () => {
   // read-back and token send follow the dialog). installRun also covers a dialog whose port
   // skipped the picker hook.
   const installing = portHolds.size > 0 || Boolean(installRun);
+  const busyOther = tokenSending || voiceRunning || avatarRunning;
   $("settings-connect").textContent = t(online ? "settings.disconnect" : "settings.connect");
   $("settings-connect").disabled =
-    settingsBusy || !pacing || Boolean(settingsClosing) || versionReading || tokenSending || voiceRunning || installing;
+    settingsBusy || !pacing || Boolean(settingsClosing) || versionReading || busyOther || installing;
   // While the card holds a port, or is still giving one back, the
   // installer and the token step can't open it: they stay off until then.
   // (Closing first on their click wouldn't do: the port picker needs the
   // click's user activation, and closing can take a moment.)
   const holding = Boolean(settings || settingsClosing);
-  // The board stays put while the installer, a token send, voice wizard or a version read uses a port.
-  select.disabled = installing || tokenSending || voiceRunning || versionReading;
+  // The board stays put while the installer, a token send, voice wizard, avatar studio or a version read uses a port.
+  select.disabled = installing || busyOther || versionReading;
   // The button opens the port before the dialog that closes it: on only once the dialog is defined.
   const dialogDefined = Boolean(customElements.get("ewt-install-dialog"));
-  $("install-activate").disabled = holding || tokenSending || voiceRunning || installing || !minFlashBytes || !dialogDefined;
+  $("install-activate").disabled = holding || busyOther || installing || !minFlashBytes || !dialogDefined;
   if (backupOpt) {
     backupOpt.disabled = $("backup-pick").disabled = installing || choosingBackup;
     if (choosingBackup || (backupOpt.checked && !backupFolder)) $("install-activate").disabled = true;
   }
   const dialogNote = $("install-dialog-failed");   // absent from an older cached index.html
   if (dialogNote) dialogNote.hidden = !dialogFailed || dialogDefined;
-  $("send-token").disabled = !pacing || holding || tokenSending || voiceRunning || installing;
+  $("send-token").disabled = !pacing || holding || busyOther || installing;
   // Check version opens a port too, and while a version read holds one
   // the installer and the token step wait as well.
-  $("check-version").disabled = !pacing || holding || tokenSending || voiceRunning || versionReading || installing;
+  $("check-version").disabled = !pacing || holding || busyOther || versionReading || installing;
   if (versionReading) $("install-activate").disabled = $("send-token").disabled = true;
-  const voiceBlocked = !pacing || holding || tokenSending || versionReading || voiceRunning || installing;
+  const usbBlocked = !pacing || holding || busyOther || versionReading || installing;
   for (const id of ["voice-read", "voice-write", "voice-test"]) {
     const btn = $(id);
-    if (btn) btn.disabled = voiceBlocked;
+    if (btn) btn.disabled = usbBlocked;
   }
   if ($("voice-fields")) $("voice-fields").disabled = voiceRunning;
-  $("settings-holds-port").hidden = $("settings-holds-token").hidden = !holding && !voiceRunning;
-  if ($("settings-holds-voice")) $("settings-holds-voice").hidden = !holding;
+  if ($("avatar-install")) $("avatar-install").disabled = usbBlocked || !avatarPack;
+  if ($("avatar-restore")) $("avatar-restore").disabled = usbBlocked;
+  if ($("avatar-download")) $("avatar-download").disabled = !avatarPack;
+  for (const id of ["avatar-pet", "avatar-hat", "avatar-wear", "avatar-palette", "avatar-file",
+    "avatar-profile", "avatar-colors", "avatar-fit", "avatar-remove-white", "avatar-dither",
+    "avatar-tab-pet", "avatar-tab-upload"]) {
+    if ($(id)) $(id).disabled = avatarRunning;
+  }
+  $("settings-holds-port").hidden = $("settings-holds-token").hidden = !holding && !voiceRunning && !avatarRunning;
+  if ($("settings-holds-voice")) $("settings-holds-voice").hidden = !holding && !avatarRunning;
+  if ($("settings-holds-avatar")) $("settings-holds-avatar").hidden = !holding && !voiceRunning;
   $("settings-reload").hidden = !online;
   $("settings-reload").disabled = settingsBusy;
   $("settings-form").hidden = !confirmed;
@@ -1167,6 +1183,12 @@ const renderVoiceFields = () => {
   const mode = ttsEl.value;
   if ($("voice-stt-gemini-fields")) $("voice-stt-gemini-fields").hidden = sttEl.value !== "gemini";
   if ($("voice-tts-key-row")) $("voice-tts-key-row").hidden = mode === "off";
+  const switchWarn = $("voice-tts-switch-warn");
+  if (switchWarn) {
+    const hasKeyInput = Boolean($("voice-tts-key")?.value?.trim());
+    switchWarn.hidden =
+      !lastVoiceStatus || mode === "off" || mode === detectUiTtsMode(lastVoiceStatus) || hasKeyInput;
+  }
   const keyNote = $("voice-tts-key-note");
   if (keyNote) {
     const keyNoteI18n =
@@ -1296,7 +1318,7 @@ const readVoiceForm = () => {
 };
 const runVoiceTask = async (fn, startMsg) => {
   const portBlocked = () =>
-    Boolean(settings || settingsClosing || tokenSending || versionReading || portHolds.size > 0 || installRun);
+    Boolean(settings || settingsClosing || tokenSending || versionReading || avatarRunning || portHolds.size > 0 || installRun);
   if (voiceRunning || portBlocked()) return;
   const statusEl = $("voice-status");
   voiceRunning = true;
@@ -1341,7 +1363,7 @@ for (const id of [
 ]) {
   $(id)?.addEventListener("change", renderVoiceFields);
 }
-for (const id of ["voice-tts-speed", "voice-tts-pitch"]) {
+for (const id of ["voice-tts-speed", "voice-tts-pitch", "voice-tts-key"]) {
   $(id)?.addEventListener("input", renderVoiceFields);
 }
 for (const [btnId, inputId] of [["voice-stt-key-toggle", "voice-stt-key"], ["voice-tts-key-toggle", "voice-tts-key"]]) {
@@ -1414,12 +1436,396 @@ $("clear-all-keys")?.addEventListener("click", () => {
 redraws.push(renderVoiceFields);
 renderVoiceFields();
 
+// ---- Step 5: Muse Avatar Studio (Pet Wardrobe / DIY Image Upload) ----------
+let avatarMode = "pet";
+let avatarAction = "idle";
+let avatarPackFormat = "";
+let avatarPackFilename = "muse-avatar.mspix";
+let avatarPetActions = null;
+let avatarPetFrameIdx = 0;
+let avatarPetTimer = null;
+let avatarUploadedImage = null;
+let avatarUploadRgba = null;
+
+const stopAvatarAnimation = () => {
+  if (avatarPetTimer !== null) {
+    clearTimeout(avatarPetTimer);
+    avatarPetTimer = null;
+  }
+};
+const getPreviewContext = () => {
+  const canvas = $("avatar-preview");
+  return canvas?.getContext ? canvas.getContext("2d") : null;
+};
+const drawRgbaToPreview = (rgba, width, height) => {
+  const canvas = $("avatar-preview");
+  const ctx = getPreviewContext();
+  if (!canvas || !ctx || typeof ctx.clearRect !== "function" || typeof ctx.drawImage !== "function") return;
+  ctx.clearRect(0, 0, canvas.width, canvas.height);
+  if (!rgba) return;
+  const off = document.createElement("canvas");
+  if (!off?.getContext) return;
+  off.width = width;
+  off.height = height;
+  const offCtx = off.getContext("2d");
+  if (!offCtx || typeof offCtx.createImageData !== "function" || typeof offCtx.putImageData !== "function") return;
+  const imgData = offCtx.createImageData(width, height);
+  imgData.data.set(rgba);
+  offCtx.putImageData(imgData, 0, 0);
+  ctx.imageSmoothingEnabled = false;
+  ctx.drawImage(off, 0, 0, canvas.width, canvas.height);
+};
+const quantizedToRgba = (palette, indices, alpha, width, height) => {
+  const out = new Uint8ClampedArray(width * height * 4);
+  for (let i = 0; i < width * height; i++) {
+    const a = alpha[i];
+    if (a === 0) continue;
+    const c = palette[indices[i]];
+    const r = (c >> 11) & 31;
+    const g = (c >> 5) & 63;
+    const b = c & 31;
+    const o = i * 4;
+    out[o] = (r << 3) | (r >> 2);
+    out[o + 1] = (g << 2) | (g >> 4);
+    out[o + 2] = (b << 3) | (b >> 2);
+    out[o + 3] = a;
+  }
+  return out;
+};
+const currentPetActionFrames = () => {
+  if (!avatarPetActions?.length) return [];
+  const hit = avatarPetActions.find((a) => a.name === avatarAction) ?? avatarPetActions.find((a) => a.name === "idle");
+  return hit?.frames ?? [];
+};
+const scheduleNextPetFrame = () => {
+  stopAvatarAnimation();
+  if (avatarMode !== "pet" || !getPreviewContext()) return;
+  const frames = currentPetActionFrames();
+  if (!frames.length) return;
+  const frame = frames[avatarPetFrameIdx % frames.length];
+  drawRgbaToPreview(frame.rgba, 48, 48);
+  if (frames.length > 1) {
+    avatarPetTimer = setTimeout(() => {
+      avatarPetFrameIdx = (avatarPetFrameIdx + 1) % frames.length;
+      scheduleNextPetFrame();
+    }, frame.durationMs);
+  }
+};
+const renderAvatarPackInfo = () => {
+  const info = $("avatar-pack-info");
+  if (!info) return;
+  if (!avatarPack) {
+    info.dataset.i18n = "avatar.packNone";
+    info.textContent = t("avatar.packNone");
+    return;
+  }
+  delete info.dataset.i18n;
+  info.textContent = t("avatar.packInfo", {
+    format: avatarPackFormat,
+    kb: (avatarPack.byteLength / 1024).toFixed(1),
+  });
+};
+const renderAvatarUi = () => {
+  const isPet = avatarMode === "pet";
+  const tabPet = $("avatar-tab-pet");
+  const tabUpload = $("avatar-tab-upload");
+  if (tabPet) {
+    tabPet.setAttribute("aria-selected", String(isPet));
+    tabPet.classList?.toggle("secondary", !isPet);
+  }
+  if (tabUpload) {
+    tabUpload.setAttribute("aria-selected", String(!isPet));
+    tabUpload.classList?.toggle("secondary", isPet);
+  }
+  if ($("avatar-pet-panel")) $("avatar-pet-panel").hidden = !isPet;
+  if ($("avatar-upload-panel")) $("avatar-upload-panel").hidden = isPet;
+  if ($("avatar-preview-actions")) $("avatar-preview-actions").hidden = !isPet;
+  if ($("avatar-upload-preview-note")) $("avatar-upload-preview-note").hidden = isPet;
+  for (const btn of document.querySelectorAll("[data-avatar-action]")) {
+    btn.setAttribute("aria-pressed", String(btn.dataset.avatarAction === avatarAction));
+  }
+  renderAvatarPackInfo();
+  renderSettings();
+};
+const rebuildPetAvatar = () => {
+  const statusEl = $("avatar-status");
+  try {
+    const pet = $("avatar-pet")?.value || "panda";
+    const hat = $("avatar-hat")?.value || "none";
+    const wear = $("avatar-wear")?.value || "none";
+    const palette = $("avatar-palette")?.value || "classic";
+    const { pack, actions } = compilePetPack({ pet, hat, wear, palette });
+    avatarPack = pack;
+    avatarPackFormat = "MSPIX02";
+    avatarPackFilename = `muse-pet-${pet}-${palette}.mspix`;
+    avatarPetActions = actions;
+    avatarPetFrameIdx = 0;
+    if (avatarMode === "pet") scheduleNextPetFrame();
+    if (statusEl?.className === "status error") showStatus(statusEl, "");
+  } catch (e) {
+    avatarPack = null;
+    avatarPackFormat = "";
+    avatarPetActions = null;
+    if (statusEl) showStatus(statusEl, message("avatar.error.pack", { detail: e?.message ?? String(e) }), "error");
+  }
+  renderAvatarUi();
+};
+const rebuildUploadAvatar = () => {
+  const statusEl = $("avatar-status");
+  if (!avatarUploadedImage) {
+    avatarPack = null;
+    avatarPackFormat = "";
+    avatarUploadRgba = null;
+    drawRgbaToPreview(null, 1, 1);
+    if (avatarMode === "upload" && statusEl) showStatus(statusEl, message("avatar.uploadEmpty"));
+    renderAvatarUi();
+    return;
+  }
+  try {
+    const edge = Number($("avatar-profile")?.value || 96);
+    const maxColors = Number($("avatar-colors")?.value || 48);
+    const fit = $("avatar-fit")?.value || "contain";
+    const removeWhite = Boolean($("avatar-remove-white")?.checked);
+    const dither = Boolean($("avatar-dither")?.checked);
+
+    const work = document.createElement("canvas");
+    work.width = edge;
+    work.height = edge;
+    const wCtx = work.getContext("2d");
+    wCtx.clearRect(0, 0, edge, edge);
+    wCtx.imageSmoothingEnabled = true;
+    wCtx.imageSmoothingQuality = "high";
+    const { source, width: sw, height: sh } = avatarUploadedImage;
+    const scale = fit === "cover" ? Math.max(edge / sw, edge / sh) : Math.min(edge / sw, edge / sh);
+    const dw = sw * scale;
+    const dh = sh * scale;
+    wCtx.drawImage(source, (edge - dw) / 2, (edge - dh) / 2, dw, dh);
+    const rgba = wCtx.getImageData(0, 0, edge, edge).data;
+    const prepared = removeWhite ? removeWhiteBackground(rgba, edge, edge) : rgba;
+    const pack = encodeMspix01({
+      width: edge,
+      height: edge,
+      rgba: prepared,
+      maxColors,
+      dither,
+      removeWhite: false,
+    });
+    const quantized = quantizeFrame(prepared, edge, edge, { maxColors, dither });
+    avatarUploadRgba = {
+      width: edge,
+      height: edge,
+      rgba: quantizedToRgba(quantized.palette, quantized.indices, quantized.alpha, edge, edge),
+    };
+    avatarPack = pack;
+    avatarPackFormat = "MSPIX01";
+    avatarPackFilename = `muse-diy-${edge}.mspix`;
+    if (avatarMode === "upload") {
+      drawRgbaToPreview(avatarUploadRgba.rgba, avatarUploadRgba.width, avatarUploadRgba.height);
+    }
+    if (statusEl) showStatus(statusEl, "");
+  } catch (e) {
+    avatarPack = null;
+    avatarPackFormat = "";
+    avatarUploadRgba = null;
+    drawRgbaToPreview(null, 1, 1);
+    if (statusEl) showStatus(statusEl, message("avatar.error.pack", { detail: e?.message ?? String(e) }), "error");
+  }
+  renderAvatarUi();
+};
+const loadAvatarFile = async (file) => {
+  const statusEl = $("avatar-status");
+  if (!file) return;
+  try {
+    let source;
+    let width;
+    let height;
+    if (typeof createImageBitmap === "function") {
+      const bitmap = await createImageBitmap(file);
+      source = bitmap;
+      width = bitmap.width;
+      height = bitmap.height;
+    } else {
+      const objectUrl = URL.createObjectURL(file);
+      try {
+        const img = new Image();
+        await new Promise((resolve, reject) => {
+          img.onload = resolve;
+          img.onerror = reject;
+          img.src = objectUrl;
+        });
+        source = img;
+        width = img.naturalWidth || img.width;
+        height = img.naturalHeight || img.height;
+      } finally {
+        URL.revokeObjectURL(objectUrl);
+      }
+    }
+    avatarUploadedImage?.source?.close?.();
+    avatarUploadedImage = { source, width, height };
+    rebuildUploadAvatar();
+  } catch {
+    if (statusEl) showStatus(statusEl, message("avatar.error.image"), "error");
+  }
+};
+const switchAvatarMode = (nextMode) => {
+  avatarMode = nextMode;
+  if (avatarMode === "pet") {
+    rebuildPetAvatar();
+  } else {
+    stopAvatarAnimation();
+    if (avatarUploadRgba) {
+      drawRgbaToPreview(avatarUploadRgba.rgba, avatarUploadRgba.width, avatarUploadRgba.height);
+      renderAvatarUi();
+    } else {
+      rebuildUploadAvatar();
+    }
+  }
+};
+const runAvatarTask = async (fn, startMsg) => {
+  const portBlocked = () =>
+    Boolean(settings || settingsClosing || tokenSending || versionReading || voiceRunning || portHolds.size > 0 || installRun);
+  if (avatarRunning || portBlocked()) return;
+  const statusEl = $("avatar-status");
+  avatarRunning = true;
+  renderSettings();
+  let port = null;
+  let session = null;
+  let closeError = null;
+  try {
+    port = await askForPort(statusEl);
+    if (!port || portBlocked()) return;
+    showStatus(statusEl, message(startMsg));
+    session = new AvatarUploadSession(port, { onLog: (line) => log.add("avatar", line) });
+    activeAvatarSession = session;
+    await session.connect();
+    await fn(session, statusEl);
+  } catch (e) {
+    log.add("avatar", `error: ${e?.message ?? e}`);
+    showStatus(statusEl, e instanceof LocalizedError ? e : message("settings.talkFailed"), "error");
+  } finally {
+    if (session) {
+      try {
+        await session.close();
+      } catch (e) {
+        closeError = e;
+        log.add("avatar", `close failed: ${e?.message ?? e}`);
+        const done = session.writing.then(() => session.reading ?? undefined).catch(() => {});
+        if (port) quarantine(port, done);
+      }
+      if (activeAvatarSession === session) activeAvatarSession = null;
+    }
+    if ($("avatar-progress")) {
+      $("avatar-progress").hidden = true;
+      $("avatar-progress").value = 0;
+    }
+    avatarRunning = false;
+    renderSettings();
+    if (closeError) {
+      showStatus(statusEl, closeError instanceof LocalizedError ? closeError : message("port.stuck"), "error");
+    }
+  }
+};
+
+$("avatar-tab-pet")?.addEventListener("click", () => switchAvatarMode("pet"));
+$("avatar-tab-upload")?.addEventListener("click", () => switchAvatarMode("upload"));
+for (const id of ["avatar-pet", "avatar-hat", "avatar-wear", "avatar-palette"]) {
+  $(id)?.addEventListener("change", rebuildPetAvatar);
+}
+for (const id of ["avatar-profile", "avatar-colors", "avatar-fit", "avatar-remove-white", "avatar-dither"]) {
+  $(id)?.addEventListener("change", rebuildUploadAvatar);
+}
+for (const btn of document.querySelectorAll("[data-avatar-action]")) {
+  btn.addEventListener("click", () => {
+    avatarAction = btn.dataset.avatarAction || "idle";
+    avatarPetFrameIdx = 0;
+    scheduleNextPetFrame();
+    renderAvatarUi();
+  });
+}
+$("avatar-file")?.addEventListener("change", (e) => {
+  const file = e.target?.files?.[0];
+  if (file) void loadAvatarFile(file);
+});
+const dropzone = $("avatar-dropzone");
+if (dropzone) {
+  for (const type of ["dragenter", "dragover"]) {
+    dropzone.addEventListener(type, (e) => {
+      e.preventDefault();
+      dropzone.classList?.add("dragover");
+    });
+  }
+  for (const type of ["dragleave", "drop"]) {
+    dropzone.addEventListener(type, (e) => {
+      e.preventDefault();
+      dropzone.classList?.remove("dragover");
+    });
+  }
+  dropzone.addEventListener("drop", (e) => {
+    const file = e.dataTransfer?.files?.[0];
+    if (file) void loadAvatarFile(file);
+  });
+}
+$("avatar-install")?.addEventListener("click", () => {
+  const statusEl = $("avatar-status");
+  if (!avatarPack) {
+    if (statusEl) showStatus(statusEl, message("avatar.error.noPack"), "error");
+    return;
+  }
+  const packToSend = new Uint8Array(avatarPack);
+  void runAvatarTask(async (session, el) => {
+    const progressEl = $("avatar-progress");
+    if (progressEl) {
+      progressEl.hidden = false;
+      progressEl.value = 0;
+    }
+    const result = await session.installLocalPack(packToSend, {
+      onProgress: (sent, total) => {
+        const pct = total > 0 ? Math.min(100, Math.round((sent / total) * 100)) : 0;
+        if (progressEl) progressEl.value = pct;
+        showStatus(el, message("avatar.uploadProgress", { sent, total, pct }));
+      },
+    });
+    showStatus(
+      el,
+      message("avatar.uploadOk", { kb: (result.bytes / 1024).toFixed(1), prefix: result.pairingKeyPrefix }),
+      "ok",
+    );
+  }, "avatar.uploading");
+});
+$("avatar-restore")?.addEventListener("click", () =>
+  runAvatarTask(async (session, statusEl) => {
+    await session.restoreBuiltIn();
+    showStatus(statusEl, message("avatar.restoreOk"), "ok");
+  }, "avatar.restoring"),
+);
+$("avatar-download")?.addEventListener("click", () => {
+  const statusEl = $("avatar-status");
+  if (!avatarPack) {
+    if (statusEl) showStatus(statusEl, message("avatar.error.noPack"), "error");
+    return;
+  }
+  const blob = new Blob([avatarPack], { type: "application/octet-stream" });
+  const url = URL.createObjectURL(blob);
+  const link = document.createElement("a");
+  link.href = url;
+  link.download = avatarPackFilename;
+  link.click();
+  URL.revokeObjectURL(url);
+  if (statusEl) showStatus(statusEl, message("avatar.downloaded", { file: avatarPackFilename }), "ok");
+});
+if ($("step-avatar")) {
+  rebuildPetAvatar();
+}
+redraws.push(renderAvatarPackInfo);
+
 // The selected board sets the port filter and pacing; changing it closes
 // the gadget's port.
 select.addEventListener("change", closeSettings);
 window.addEventListener("pagehide", () => {
+  stopAvatarAnimation();
   settings?.close().catch(() => {});
   activeVoiceSession?.close().catch(() => {});
+  activeAvatarSession?.close().catch(() => {});
 });
 redraws.push(renderSettings);
 renderControls = renderSettings;

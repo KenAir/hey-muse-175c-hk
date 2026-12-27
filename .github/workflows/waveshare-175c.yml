@@ -60,7 +60,7 @@ jobs:
       - name: Install host test dependencies
         run: |
           sudo apt-get update -qq
-          sudo apt-get install -y -qq --no-install-recommends build-essential libmbedtls-dev libssl-dev jq > /dev/null
+          sudo apt-get install -y -qq --no-install-recommends build-essential libmbedtls-dev libssl-dev jq python3-pil > /dev/null
 
       - name: Run Python & C/C++ host tests
         working-directory: esp32
@@ -80,7 +80,9 @@ jobs:
             tests.test_redact \
             tests.test_host_sanitizers \
             tests.test_muse_chat_session \
-            tests.test_muse_ble_wifi_join
+            tests.test_muse_ble_wifi_join \
+            tests.test_pixel_art \
+            tests.test_pixel_backend
 
       - name: Run Web Flasher Node tests
         run: node --test web-flasher/tests/*.test.mjs

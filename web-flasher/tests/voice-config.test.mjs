@@ -792,7 +792,7 @@ test("boards.json contains exactly 1 entry: muse-waveshare-s3-175c", async () =>
   assert.deepEqual(boards[0].usb, ["303a:1001"]);
 });
 
-test("index.html keeps strict CSP and 4-step HK workshop controls", async () => {
+test("index.html keeps strict CSP and 5-step HK workshop controls", async () => {
   const html = await readFile(path.join(dir, "index.html"), "utf8");
   assert.match(
     html,
@@ -803,6 +803,7 @@ test("index.html keeps strict CSP and 4-step HK workshop controls", async () => 
     "step-token",
     "step-voice",
     "step-settings",
+    "step-avatar",
     "post-flash-zh-hk",
     "clear-all-keys",
     "voice-read",
@@ -813,6 +814,7 @@ test("index.html keeps strict CSP and 4-step HK workshop controls", async () => 
     "voice-tts",
     "voice-tts-key",
     "voice-tts-key-note",
+    "voice-tts-switch-warn",
     "voice-tts-minimax-fields",
     "voice-minimax-model",
     "voice-minimax-voice",
@@ -835,6 +837,29 @@ test("index.html keeps strict CSP and 4-step HK workshop controls", async () => 
     "voice-tts-pitch",
     "voice-tts-pitch-out",
     "voice-tts-tone",
+    "avatar-tab-pet",
+    "avatar-tab-upload",
+    "avatar-pet-panel",
+    "avatar-upload-panel",
+    "avatar-pet",
+    "avatar-hat",
+    "avatar-wear",
+    "avatar-palette",
+    "avatar-dropzone",
+    "avatar-file",
+    "avatar-profile",
+    "avatar-colors",
+    "avatar-fit",
+    "avatar-remove-white",
+    "avatar-dither",
+    "avatar-install",
+    "avatar-restore",
+    "avatar-download",
+    "avatar-progress",
+    "avatar-status",
+    "avatar-preview",
+    "avatar-preview-actions",
+    "avatar-pack-info",
     "save-log",
     "save-log-voice",
     "save-log-footer",
@@ -869,7 +894,15 @@ test("stamp_modules.py stamps voice-config.js imports cleanly", async (t) => {
   execFileSync(py, [path.join(dir, "stamp_modules.py"), site, "abc1234"]);
   const pageJs = await readFile(path.join(site, "page.js"), "utf8");
   const voiceJs = await readFile(path.join(site, "voice-config.js"), "utf8");
+  const avatarPetsJs = await readFile(path.join(site, "avatar-pets.js"), "utf8");
+  const avatarUploadJs = await readFile(path.join(site, "avatar-upload.js"), "utf8");
   assert.match(pageJs, /\.\/voice-config\.js\?v=abc1234/);
+  assert.match(pageJs, /\.\/avatar-pack\.js\?v=abc1234/);
+  assert.match(pageJs, /\.\/avatar-pets\.js\?v=abc1234/);
+  assert.match(pageJs, /\.\/avatar-upload\.js\?v=abc1234/);
   assert.match(voiceJs, /\.\/flasher-core\.js\?v=abc1234/);
   assert.match(voiceJs, /\.\/i18n\.js\?v=abc1234/);
+  assert.match(avatarPetsJs, /\.\/avatar-pack\.js\?v=abc1234/);
+  assert.match(avatarUploadJs, /\.\/avatar-pack\.js\?v=abc1234/);
+  assert.match(avatarUploadJs, /\.\/i18n\.js\?v=abc1234/);
 });

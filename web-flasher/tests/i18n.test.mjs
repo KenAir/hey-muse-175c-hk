@@ -133,7 +133,7 @@ test("the page's default zh-HK text is the table's, and no visible text bypasses
   const words = squash(decode(rest)).trim().split(" ").filter(Boolean);
   assert.deepEqual(
     words.sort(),
-    ["1", "2", "3", "4", "BOOT", "EN", "gadgets.muse.ai", "gemini-2.5-flash", "gemini-2.5-flash-lite", "main", "繁中"].sort(),
+    ["1", "2", "3", "4", "5", "BOOT", "EN", "gadgets.muse.ai", "gemini-2.5-flash", "gemini-2.5-flash-lite", "main", "繁中"].sort(),
   );
 });
 
