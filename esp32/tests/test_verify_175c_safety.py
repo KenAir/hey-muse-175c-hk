@@ -24,6 +24,8 @@ SAFE_SDKCONFIG = "\n".join([
     "CONFIG_MUSE_CJK_FONT_NOTO_TC=y",
     "CONFIG_MUSE_WAKEWORD_ENABLE=y",
     "CONFIG_MUSE_UI_LANG_BILINGUAL_HK=y",
+    "CONFIG_MUSE_AVATAR_SYNC=y",
+    "CONFIG_MUSE_PIXEL_AVATAR=y",
 ])
 
 SAFE_FLASHER_ARGS = {
@@ -129,6 +131,14 @@ class Verify175cSafetyTest(unittest.TestCase):
         self.assertTrue(
             any("CONFIG_MBEDTLS_EXTERNAL_MEM_ALLOC" in e for e in errors), errors
         )
+
+    def test_requires_pixel_avatar_flags(self) -> None:
+        bad = SAFE_SDKCONFIG.replace(
+            "CONFIG_MUSE_PIXEL_AVATAR=y",
+            "# CONFIG_MUSE_PIXEL_AVATAR is not set",
+        )
+        errors = self._run_case(bad, SAFE_FLASHER_ARGS, 2_500_000)
+        self.assertTrue(any("CONFIG_MUSE_PIXEL_AVATAR" in e for e in errors), errors)
 
     def test_rejects_missing_app_bin(self) -> None:
         errors = self._run_case(SAFE_SDKCONFIG, SAFE_FLASHER_ARGS, None)
