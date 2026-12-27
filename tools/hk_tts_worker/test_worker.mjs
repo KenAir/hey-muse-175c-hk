@@ -5,6 +5,7 @@ import test from "node:test";
 import { readFileSync } from "node:fs";
 import { generateSecMsGecV2 } from "./src/edge_drm.js";
 import {
+  buildTranslatorSsml,
   createMinimaxSseToMp3Stream,
   extractEdgeAudioPayload,
   formatEdgeDate,
@@ -14,6 +15,7 @@ import {
   parseMinimaxModel,
   resolveEdgeVoice,
   resolveMinimaxVoice,
+  signTranslatorEndpoint,
   speedToRate,
 } from "./src/worker.js";
 import standaloneWorker, {
@@ -73,6 +75,18 @@ test("model and voice routing helpers", () => {
   assert.equal(speedToRate(1.15), "+15%");
   assert.equal(speedToRate(0.85), "-15%");
   assert.equal(speedToRate(1.0), "+0%");
+
+  const ssml = buildTranslatorSsml("你好 <Muse>", "zh-HK-HiuGaaiNeural", "+5%", "+0%");
+  assert.match(ssml, /zh-HK-HiuGaaiNeural/);
+  assert.match(ssml, /你好 &lt;Muse&gt;/);
+});
+
+test("signTranslatorEndpoint generates valid MSTranslatorAndroidApp HMAC header", async () => {
+  const sig = await signTranslatorEndpoint(
+    "https://dev.microsofttranslator.com/apps/endpoint?api-version=1.0",
+    new Date("2026-12-27T12:57:00Z")
+  );
+  assert.match(sig, /^MSTranslatorAndroidApp::[A-Za-z0-9+/=]{44}::sun, 27 dec 2026 12:57:00 gmt::[0-9a-f]{32}$/);
 });
 
 test("MiniMax SSE stream decodes hex status=1 chunks and skips duplicate status=2", async () => {

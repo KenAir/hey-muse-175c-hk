@@ -336,6 +336,122 @@ async function handleMinimax(request, payload, text, env, forceCn = false) {
   });
 }
 
+const MT_ENDPOINT_URL = "https://dev.microsofttranslator.com/apps/endpoint?api-version=1.0";
+const MT_SECRET_B64 =
+  "oik6PdDdMnOXemTbwvMn9de/h9lFnfBaCWbGMMZqqoSaQaqUOqjVGm5NqsmjcBI1x+sS9ugjB55HEJWRiFXYFw==";
+const MT_REFRESH_MARGIN_SEC = 300;
+let mtTokenCache = { endpoint: null, expiredAt: 0 };
+
+function b64ToBytes(b64) {
+  const bin = atob(b64);
+  const out = new Uint8Array(bin.length);
+  for (let i = 0; i < bin.length; i++) out[i] = bin.charCodeAt(i);
+  return out;
+}
+
+function bytesToB64(bytes) {
+  let s = "";
+  for (let i = 0; i < bytes.length; i++) s += String.fromCharCode(bytes[i]);
+  return btoa(s);
+}
+
+function formatRfc1123Lower(d = new Date()) {
+  return d.toUTCString().toLowerCase();
+}
+
+export async function signTranslatorEndpoint(urlStr = MT_ENDPOINT_URL, now = new Date()) {
+  const hostPath = urlStr.split("://")[1];
+  const encodedUrl = encodeURIComponent(hostPath);
+  const uid = randomHex(16).toLowerCase();
+  const formattedDate = formatRfc1123Lower(now);
+  const toSign = `MSTranslatorAndroidApp${encodedUrl}${formattedDate}${uid}`.toLowerCase();
+  const cryptoKey = await crypto.subtle.importKey(
+    "raw",
+    b64ToBytes(MT_SECRET_B64),
+    { name: "HMAC", hash: { name: "SHA-256" } },
+    false,
+    ["sign"]
+  );
+  const sigBuf = await crypto.subtle.sign("HMAC", cryptoKey, new TextEncoder().encode(toSign));
+  const sigB64 = bytesToB64(new Uint8Array(sigBuf));
+  return `MSTranslatorAndroidApp::${sigB64}::${formattedDate}::${uid}`;
+}
+
+async function getTranslatorEndpoint() {
+  const nowSec = Date.now() / 1000;
+  if (mtTokenCache.endpoint && mtTokenCache.expiredAt > nowSec + MT_REFRESH_MARGIN_SEC) {
+    return mtTokenCache.endpoint;
+  }
+  const resp = await fetch(MT_ENDPOINT_URL, {
+    method: "POST",
+    headers: {
+      "Accept-Language": "zh-HK",
+      "X-ClientVersion": "4.0.530a 5fe1dc6c",
+      "X-UserId": "0f04d16a175c411e",
+      "X-HomeGeographicRegion": "zh-HK",
+      "X-ClientTraceId": randomHex(16).toLowerCase(),
+      "X-MT-Signature": await signTranslatorEndpoint(MT_ENDPOINT_URL),
+      "User-Agent": "okhttp/4.5.0",
+      "Content-Type": "application/json; charset=utf-8",
+      "Content-Length": "0",
+    },
+  });
+  if (!resp.ok) {
+    throw new Error(`mt endpoint http ${resp.status}`);
+  }
+  const data = await resp.json();
+  if (!data?.r || !data?.t) {
+    throw new Error("mt endpoint missing region or token");
+  }
+  let exp = nowSec + 540;
+  try {
+    const payloadB64 = data.t.split(".")[1].replaceAll("-", "+").replaceAll("_", "/");
+    const pad = "=".repeat((4 - (payloadB64.length % 4)) % 4);
+    const jwt = JSON.parse(atob(payloadB64 + pad));
+    if (typeof jwt?.exp === "number") exp = jwt.exp;
+  } catch {}
+  mtTokenCache = { endpoint: data, expiredAt: exp };
+  return data;
+}
+
+export function buildTranslatorSsml(text, voice, rate, pitch) {
+  const prosodyPitch = /^[+-]\d{1,2}%$/.test(String(pitch || "")) ? pitch : "+0%";
+  return (
+    `<speak version='1.0' xmlns='http://www.w3.org/2001/10/synthesis' xml:lang='zh-HK'>` +
+    `<voice name='${escapeXml(voice)}'>` +
+    `<prosody rate='${escapeXml(rate)}' pitch='${escapeXml(prosodyPitch)}'>` +
+    `${escapeXml(text)}` +
+    `</prosody></voice></speak>`
+  );
+}
+
+async function synthesizeViaTranslatorHttps(text, voice, rate, pitch) {
+  const ep = await getTranslatorEndpoint();
+  const url = `https://${ep.r}.tts.speech.microsoft.com/cognitiveservices/v1`;
+  const ssml = buildTranslatorSsml(text, voice, rate, pitch);
+  const resp = await fetch(url, {
+    method: "POST",
+    headers: {
+      Authorization: ep.t,
+      "Content-Type": "application/ssml+xml",
+      "User-Agent": "okhttp/4.5.0",
+      "X-Microsoft-OutputFormat": "audio-24khz-48kbitrate-mono-mp3",
+    },
+    body: ssml,
+  });
+  if (!resp.ok) {
+    if (resp.status === 401 || resp.status === 403) {
+      mtTokenCache = { endpoint: null, expiredAt: 0 };
+    }
+    throw new Error(`mt tts http ${resp.status}`);
+  }
+  const buf = new Uint8Array(await resp.arrayBuffer());
+  if (buf.byteLength === 0) {
+    throw new Error("mt tts returned 0 bytes");
+  }
+  return buf;
+}
+
 async function handleEdge(request, payload, text, env) {
   const relayKey = String(env?.RELAY_API_KEY || "").trim();
   if (relayKey) {
@@ -349,6 +465,23 @@ async function handleEdge(request, payload, text, env) {
   const rate = speedToRate(payload.speed ?? 1.0);
   const pitch = resolvePitch(payload.pitch, env?.DEFAULT_EDGE_PITCH || DEFAULT_EDGE_PITCH);
 
+  // Primary path on Cloudflare Workers: pure HTTPS POST to Microsoft Speech (no WS ASN block).
+  let httpsErr = "";
+  try {
+    const mp3 = await synthesizeViaTranslatorHttps(text, voice, rate, payload.pitch);
+    return new Response(mp3, {
+      status: 200,
+      headers: {
+        "Content-Type": "audio/mpeg",
+        "Content-Length": String(mp3.byteLength),
+        "Cache-Control": "no-store",
+      },
+    });
+  } catch (err) {
+    httpsErr = err instanceof Error ? err.message : String(err);
+  }
+
+  // Fallback path: Edge ReadAloud WebSocket.
   const connId = randomHex(16).toLowerCase();
   const secMsGec = generateSecMsGecV2();
   const wsUrl =
@@ -470,7 +603,7 @@ async function handleEdge(request, payload, text, env) {
   });
 
   if (audioBytes.byteLength === 0) {
-    return jsonResp({ error: "edge returned 0 audio bytes", diag }, 502);
+    return jsonResp({ error: "edge returned 0 audio bytes", httpsErr, diag }, 502);
   }
 
   return new Response(audioBytes, {
@@ -492,7 +625,7 @@ export default {
       return jsonResp({
         ok: true,
         service: "hey-muse-hk-tts-worker",
-        version: "2026-12-27-v3",
+        version: "2026-12-27-v4",
         backends: ["edge", "minimax"],
         edge_voices: [
           "zh-HK-HiuMaanNeural",
