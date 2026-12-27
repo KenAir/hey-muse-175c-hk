@@ -18,12 +18,21 @@
 #include "hk_voice_presets.h"
 
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 
 #include "esp_log.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/semphr.h"
 #include "nvs.h"
+
+#ifndef HK_HOST_TEST
+#include "esp_heap_caps.h"
+#endif
+
+_Static_assert(HK_KEY_MAX >= HK_URL_MAX, "hk_voice_config_init tmp buffer must fit URLs");
+_Static_assert(HK_KEY_MAX >= HK_VOICE_MAX, "hk_voice_config_init tmp buffer must fit voice IDs");
+_Static_assert(HK_KEY_MAX >= HK_MODEL_MAX, "hk_voice_config_init tmp buffer must fit model names");
 
 static const char *TAG = "hk_voice_cfg";
 static const char *NVS_NS = "hk_voice";
@@ -51,6 +60,27 @@ static SemaphoreHandle_t s_lock;
 static hk_voice_cfg_t s_cfg;
 static bool s_inited;
 static void (*s_lang_cb)(bool zh_hk);
+
+static void *hk_alloc(size_t n)
+{
+#ifndef HK_HOST_TEST
+    return heap_caps_malloc(n, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
+#else
+    return malloc(n);
+#endif
+}
+
+static void hk_free(void *p)
+{
+    if (!p) {
+        return;
+    }
+#ifndef HK_HOST_TEST
+    heap_caps_free(p);
+#else
+    free(p);
+#endif
+}
 
 static void secure_zero(void *p, size_t n)
 {
@@ -384,81 +414,93 @@ esp_err_t hk_voice_config_init(void)
         return ESP_FAIL;
     }
 
-    hk_voice_cfg_t cfg;
-    hk_voice_config_defaults(&cfg);
+    hk_voice_cfg_t *cfg = (hk_voice_cfg_t *)hk_alloc(sizeof(*cfg));
+    if (!cfg) {
+        lock_give();
+        return ESP_ERR_NO_MEM;
+    }
+    hk_voice_config_defaults(cfg);
 
     nvs_handle_t h = 0;
     esp_err_t err = nvs_open(NVS_NS, NVS_READONLY, &h);
     if (err == ESP_OK) {
         uint8_t u8 = 0;
         bool ok = false;
-        char tmp[HK_URL_MAX + 1];
+        char *tmp = (char *)hk_alloc(HK_KEY_MAX + 1);
+        if (!tmp) {
+            nvs_close(h);
+            secure_zero(cfg, sizeof(*cfg));
+            hk_free(cfg);
+            lock_give();
+            return ESP_ERR_NO_MEM;
+        }
 
         nvs_load_u8(h, KEY_UI_ZH_HK, &u8, &ok);
         if (ok) {
-            cfg.ui_zh_hk = (u8 != 0);
+            cfg->ui_zh_hk = (u8 != 0);
         }
 
         nvs_load_u8(h, KEY_STT_MODE, &u8, &ok);
         if (ok && (u8 == HK_STT_MUSE || u8 == HK_STT_GEMINI)) {
-            cfg.stt_mode = (hk_stt_mode_t)u8;
+            cfg->stt_mode = (hk_stt_mode_t)u8;
         }
 
         if (nvs_load_str(h, KEY_STT_KEY, tmp, HK_KEY_MAX + 1) && hk_voice_token_safe(tmp, HK_KEY_MAX)) {
-            copy_str(cfg.stt_key, sizeof(cfg.stt_key), tmp);
+            copy_str(cfg->stt_key, sizeof(cfg->stt_key), tmp);
         }
 
         if (nvs_load_str(h, KEY_STT_MODEL, tmp, HK_MODEL_MAX + 1) && tmp[0] != '\0' &&
             hk_voice_token_safe(tmp, HK_MODEL_MAX)) {
-            copy_str(cfg.stt_model, sizeof(cfg.stt_model), tmp);
+            copy_str(cfg->stt_model, sizeof(cfg->stt_model), tmp);
         }
 
         nvs_load_u8(h, KEY_TTS_MODE, &u8, &ok);
-        if (ok && u8 <= HK_TTS_RELAY) {
-            cfg.tts_mode = (hk_tts_mode_t)u8;
+        if (ok && u8 <= HK_TTS_MINIMAX) {
+            cfg->tts_mode = (hk_tts_mode_t)u8;
         }
 
         if (nvs_load_str(h, KEY_TTS_KEY, tmp, HK_KEY_MAX + 1) && hk_voice_token_safe(tmp, HK_KEY_MAX)) {
-            copy_str(cfg.tts_key, sizeof(cfg.tts_key), tmp);
+            copy_str(cfg->tts_key, sizeof(cfg->tts_key), tmp);
         }
 
         if (nvs_load_str(h, KEY_TTS_MODEL, tmp, HK_MODEL_MAX + 1) && hk_voice_token_safe(tmp, HK_MODEL_MAX)) {
-            copy_str(cfg.tts_model, sizeof(cfg.tts_model), tmp);
+            copy_str(cfg->tts_model, sizeof(cfg->tts_model), tmp);
         }
 
         if (nvs_load_str(h, KEY_TTS_VOICE, tmp, HK_VOICE_MAX + 1) && hk_voice_token_safe(tmp, HK_VOICE_MAX)) {
-            copy_str(cfg.tts_voice, sizeof(cfg.tts_voice), tmp);
+            copy_str(cfg->tts_voice, sizeof(cfg->tts_voice), tmp);
         }
 
         if (nvs_load_str(h, KEY_TTS_REGION, tmp, HK_REGION_MAX + 1) && region_valid(tmp)) {
-            copy_str(cfg.tts_region, sizeof(cfg.tts_region), tmp);
+            copy_str(cfg->tts_region, sizeof(cfg->tts_region), tmp);
         }
 
         if (nvs_load_str(h, KEY_TTS_URL, tmp, HK_URL_MAX + 1) && hk_voice_url_allowed(tmp)) {
-            copy_str(cfg.tts_url, sizeof(cfg.tts_url), tmp);
+            copy_str(cfg->tts_url, sizeof(cfg->tts_url), tmp);
         }
 
         nvs_load_u8(h, KEY_TTS_SPEED, &u8, &ok);
         if (ok && u8 >= HK_TTS_SPEED_MIN && u8 <= HK_TTS_SPEED_MAX) {
-            cfg.tts_speed = u8;
+            cfg->tts_speed = u8;
         }
 
         nvs_load_u8(h, KEY_TTS_PITCH, &u8, &ok);
         if (ok && u8 >= (uint8_t)(HK_TTS_PITCH_MIN + HK_TTS_PITCH_NVS_BIAS) &&
             u8 <= (uint8_t)(HK_TTS_PITCH_MAX + HK_TTS_PITCH_NVS_BIAS)) {
-            cfg.tts_pitch = (int8_t)((int)u8 - HK_TTS_PITCH_NVS_BIAS);
+            cfg->tts_pitch = (int8_t)((int)u8 - HK_TTS_PITCH_NVS_BIAS);
         }
 
         if (nvs_load_str(h, KEY_TTS_TONE, tmp, HK_TONE_MAX + 1) && hk_voice_tone_allowed(tmp)) {
-            copy_str(cfg.tts_tone, sizeof(cfg.tts_tone), tmp);
+            copy_str(cfg->tts_tone, sizeof(cfg->tts_tone), tmp);
         }
 
         nvs_load_u8(h, KEY_HINT, &u8, &ok);
         if (ok) {
-            cfg.cantonese_hint = (u8 != 0);
+            cfg->cantonese_hint = (u8 != 0);
         }
 
-        secure_zero(tmp, sizeof(tmp));
+        secure_zero(tmp, HK_KEY_MAX + 1);
+        hk_free(tmp);
         nvs_close(h);
         err = ESP_OK;
     } else if (err == ESP_ERR_NVS_NOT_FOUND) {
@@ -467,8 +509,9 @@ esp_err_t hk_voice_config_init(void)
         ESP_LOGW(TAG, "nvs_open(%s) failed: %d; using defaults", NVS_NS, (int)err);
     }
 
-    s_cfg = cfg;
-    secure_zero(&cfg, sizeof(cfg));
+    s_cfg = *cfg;
+    secure_zero(cfg, sizeof(*cfg));
+    hk_free(cfg);
     s_inited = true;
     lock_give();
     return err;
@@ -495,6 +538,7 @@ static bool cfg_tts_ready_locked(const hk_voice_cfg_t *cfg)
 {
     switch (cfg->tts_mode) {
     case HK_TTS_FISH:
+    case HK_TTS_MINIMAX:
         return cfg->tts_key[0] != '\0';
     case HK_TTS_AZURE: {
         const char *region = cfg->tts_region[0] ? cfg->tts_region : HK_AZURE_DEFAULT_REGION;
@@ -629,7 +673,7 @@ esp_err_t hk_voice_config_set_stt_model(const char *model)
 
 esp_err_t hk_voice_config_set_tts_mode(hk_tts_mode_t mode)
 {
-    if ((int)mode < HK_TTS_OFF || (int)mode > HK_TTS_RELAY) {
+    if ((int)mode < HK_TTS_OFF || (int)mode > HK_TTS_MINIMAX) {
         return ESP_ERR_INVALID_ARG;
     }
     if (!lock_take()) {

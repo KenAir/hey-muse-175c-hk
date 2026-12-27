@@ -44,7 +44,8 @@ static const char *TAG = "hk_tts";
 #define HK_TTS_HTTP_TIMEOUT_MS  30000
 #define HK_TTS_CHUNK_MAX_BYTES  120
 #define HK_TTS_CHUNK_BUF_BYTES  129
-#define HK_TTS_HTTP_CHUNK_BYTES 2048
+#define HK_TTS_HTTP_CHUNK_BYTES   2048
+#define HK_TTS_DECODE_CHUNK_BYTES ((HK_TTS_HTTP_CHUNK_BYTES / 2) + 4)
 #define HK_TTS_RING_WAIT_MS     15000
 #define HK_TTS_POLL_MS          5
 #define HK_TTS_AUTH_HDR_MAX     (HK_KEY_MAX + 16)
@@ -72,6 +73,7 @@ static char *s_work_text = NULL;
 static char *s_chunk_buf = NULL;
 static hk_voice_cfg_t *s_work_cfg = NULL;
 static uint8_t *s_http_chunk = NULL;
+static uint8_t *s_decode_chunk = NULL;
 #else
 static uint32_t s_host_last_gen = 0;
 static unsigned s_host_dispatch_count = 0;
@@ -164,6 +166,7 @@ static bool cfg_ready_for_tts(const hk_voice_cfg_t *cfg)
     }
     switch (cfg->tts_mode) {
     case HK_TTS_FISH:
+    case HK_TTS_MINIMAX:
         return cfg->tts_key[0] != '\0';
     case HK_TTS_AZURE: {
         const char *region = cfg->tts_region[0] ? cfg->tts_region : HK_AZURE_DEFAULT_REGION;
@@ -286,6 +289,18 @@ static bool perform_tts_http(uint32_t my_gen, const hk_voice_cfg_t *cfg,
         body = ssml_buf;
         content_type = "application/ssml+xml";
         snprintf(auth_hdr, HK_TTS_AUTH_HDR_MAX, "%s", cfg->tts_key);
+    } else if (cfg->tts_mode == HK_TTS_MINIMAX) {
+        provider_name = "minimax";
+        snprintf(url, HK_TTS_URL_MAX, "https://api.minimax.io/v1/t2a_v2");
+        json_body = hk_tts_build_minimax_body_ex(text, cfg->tts_model, cfg->tts_voice,
+                                                 cfg->tts_speed, cfg->tts_pitch, cfg->tts_tone);
+        if (!json_body) {
+            ESP_LOGE(TAG, "TTS body build failed (%s)", provider_name);
+            goto cleanup;
+        }
+        body = json_body;
+        body_len = strlen(json_body);
+        snprintf(auth_hdr, HK_TTS_AUTH_HDR_MAX, "Bearer %s", cfg->tts_key);
     } else if (cfg->tts_mode == HK_TTS_RELAY) {
         provider_name = "relay";
         if (!hk_voice_url_allowed(cfg->tts_url)) {
@@ -344,6 +359,8 @@ static bool perform_tts_http(uint32_t my_gen, const hk_voice_cfg_t *cfg,
         if (herr == ESP_OK) {
             herr = esp_http_client_set_header(client, "User-Agent", "MuseGadgetHK");
         }
+    } else if (herr == ESP_OK && cfg->tts_mode == HK_TTS_MINIMAX) {
+        herr = esp_http_client_set_header(client, "Authorization", auth_hdr);
     } else if (herr == ESP_OK && cfg->tts_mode == HK_TTS_RELAY && auth_hdr[0] != '\0') {
         herr = esp_http_client_set_header(client, "Authorization", auth_hdr);
     }
@@ -402,6 +419,8 @@ static bool perform_tts_http(uint32_t my_gen, const hk_voice_cfg_t *cfg,
     uint8_t id3_hdr[10] = {0};
     size_t id3_hdr_len = 0;
     size_t id3_skip_rem = 0;
+    hk_minimax_sse_t mm_sse;
+    hk_tts_minimax_sse_init(&mm_sse);
 
     for (;;) {
         if (!is_current_gen(my_gen)) {
@@ -436,6 +455,16 @@ static bool perform_tts_http(uint32_t my_gen, const hk_voice_cfg_t *cfg,
         const uint8_t *data = s_http_chunk;
         size_t rem = (size_t)r;
 
+        if (cfg->tts_mode == HK_TTS_MINIMAX) {
+            size_t dec = hk_tts_minimax_sse_feed(&mm_sse, s_http_chunk, (size_t)r,
+                                                 s_decode_chunk, HK_TTS_DECODE_CHUNK_BYTES);
+            if (dec == 0) {
+                continue;
+            }
+            data = s_decode_chunk;
+            rem = dec;
+        }
+
         if (!id3_resolved) {
             while (!id3_resolved && rem > 0) {
                 id3_hdr[id3_hdr_len++] = *data++;
@@ -464,6 +493,11 @@ static bool perform_tts_http(uint32_t my_gen, const hk_voice_cfg_t *cfg,
         if (rem > 0 && !push_to_ring(my_gen, provider_name, data, rem, &total_written)) {
             goto cleanup;
         }
+    }
+
+    if (cfg->tts_mode == HK_TTS_MINIMAX && total_written == 0 && mm_sse.api_error) {
+        ESP_LOGW(TAG, "TTS MiniMax API returned non-zero status_code");
+        goto cleanup;
     }
 
     if (total_written == 0) {
@@ -584,6 +618,10 @@ static void release_unstarted_resources(void)
     if (s_worker) {
         return;
     }
+    if (s_decode_chunk) {
+        hk_psram_free(s_decode_chunk);
+        s_decode_chunk = NULL;
+    }
     if (s_http_chunk) {
         hk_psram_free(s_http_chunk);
         s_http_chunk = NULL;
@@ -672,6 +710,13 @@ static bool ensure_resources(void)
     if (!s_http_chunk) {
         s_http_chunk = (uint8_t *)hk_psram_alloc(HK_TTS_HTTP_CHUNK_BYTES);
         if (!s_http_chunk) {
+            release_unstarted_resources();
+            return false;
+        }
+    }
+    if (!s_decode_chunk) {
+        s_decode_chunk = (uint8_t *)hk_psram_alloc(HK_TTS_DECODE_CHUNK_BYTES);
+        if (!s_decode_chunk) {
             release_unstarted_resources();
             return false;
         }

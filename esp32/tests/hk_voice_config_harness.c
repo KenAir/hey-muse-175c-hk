@@ -407,11 +407,68 @@ static void test_console_commands_and_status(void)
     assert(tiny[sizeof(tiny) - 1] == '\0');
 }
 
+static void test_minimax_and_long_key(void)
+{
+    const char *res = "untouched";
+    hk_fake_nvs_reset();
+    assert(hk_voice_config_init() == ESP_OK);
+    hk_console_set_write_cb(capture_write);
+
+    assert(hk_console_command("voice.tts", "minimax", &res) && strcmp(res, "ok") == 0);
+    hk_voice_cfg_t cfg;
+    hk_voice_config_get(&cfg);
+    assert(cfg.tts_mode == HK_TTS_MINIMAX);
+
+    hk_voice_summary_t sum;
+    hk_voice_config_get_summary(&sum);
+    assert(sum.tts_mode == HK_TTS_MINIMAX);
+    assert(sum.tts_ready == false);
+
+    /* 350-char MiniMax Global JWT / sk-api-... key roundtrips through NVS. */
+    char long_key[351];
+    memcpy(long_key, "sk-api-", 7);
+    for (size_t i = 7; i < 350; i++) {
+        static const char alpha[] = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789._-";
+        long_key[i] = alpha[i % (sizeof(alpha) - 1)];
+    }
+    long_key[350] = '\0';
+
+    assert(hk_console_command("voice.tts_key", long_key, &res) && strcmp(res, "ok") == 0);
+    assert(hk_console_command("voice.stt_key", long_key, &res) && strcmp(res, "ok") == 0);
+    hk_voice_config_get_summary(&sum);
+    assert(sum.tts_ready == true);
+    assert(sum.stt_key_set == true);
+
+    /* Oversize key (HK_KEY_MAX + 1) is rejected cleanly. */
+    char too_long_key[HK_KEY_MAX + 2];
+    memset(too_long_key, 'K', sizeof(too_long_key) - 1);
+    too_long_key[sizeof(too_long_key) - 1] = '\0';
+    assert(hk_voice_config_set_tts_key(too_long_key) == ESP_ERR_INVALID_ARG);
+    assert(hk_voice_config_set_stt_key(too_long_key) == ESP_ERR_INVALID_ARG);
+
+    /* Simulate reboot: NVS reload preserves minimax mode and both 350-char keys. */
+    assert(hk_voice_config_init() == ESP_OK);
+    hk_voice_config_get(&cfg);
+    assert(cfg.tts_mode == HK_TTS_MINIMAX);
+    assert(strcmp(cfg.tts_key, long_key) == 0);
+    assert(strcmp(cfg.stt_key, long_key) == 0);
+
+    /* @voice status reports minimax and key_set booleans without leaking keys. */
+    reset_capture();
+    assert(hk_console_command("voice.status", NULL, &res) && strcmp(res, "ok") == 0);
+    assert(strstr(s_captured, "\"tts\":\"minimax\"") != NULL);
+    assert(strstr(s_captured, "\"tts_key_set\":true") != NULL);
+    assert(strstr(s_captured, "\"stt_key_set\":true") != NULL);
+    assert(strstr(s_captured, long_key) == NULL);
+    assert(strstr(s_captured, "sk-api-") == NULL);
+}
+
 int main(void)
 {
     test_defaults_and_roundtrip();
     test_nvs_failure_and_corrupt_seed();
     test_url_allowlist_and_tokens();
     test_console_commands_and_status();
+    test_minimax_and_long_key();
     return 0;
 }

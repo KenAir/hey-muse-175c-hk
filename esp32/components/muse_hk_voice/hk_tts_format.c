@@ -616,6 +616,286 @@ char *hk_tts_build_relay_body(const char *text, const char *model, const char *v
     return hk_tts_build_relay_body_ex(text, model, voice, 100);
 }
 
+static int minimax_pitch(int8_t pitch_pct)
+{
+    if (pitch_pct < -12) {
+        return -12;
+    }
+    if (pitch_pct > 12) {
+        return 12;
+    }
+    return (int)pitch_pct;
+}
+
+static const char *minimax_emotion(const char *tone)
+{
+    if (!tone) {
+        return NULL;
+    }
+    if (strcmp(tone, "cheerful") == 0) {
+        return "happy";
+    }
+    if (strcmp(tone, "excited") == 0) {
+        return "surprised";
+    }
+    if (strcmp(tone, "gentle") == 0 || strcmp(tone, "whisper") == 0) {
+        return "calm";
+    }
+    return NULL;
+}
+
+char *hk_tts_build_minimax_body_ex(const char *text, const char *model,
+                                   const char *voice_id, uint8_t speed_pct,
+                                   int8_t pitch_pct, const char *tone)
+{
+    if (!text || text[0] == '\0') {
+        return NULL;
+    }
+    const char *m = (model && model[0] != '\0') ? model : HK_MINIMAX_DEFAULT_MODEL;
+    const char *v = (voice_id && voice_id[0] != '\0') ? voice_id : HK_MINIMAX_VOICE_CUTE;
+    uint8_t spd = clamp_speed_pct(speed_pct);
+    int pit = minimax_pitch(pitch_pct);
+    const char *emotion = minimax_emotion(tone);
+
+    cJSON *root = cJSON_CreateObject();
+    cJSON *stream_opts = cJSON_CreateObject();
+    cJSON *voice_set = cJSON_CreateObject();
+    cJSON *audio_set = cJSON_CreateObject();
+    if (!root || !stream_opts || !voice_set || !audio_set) {
+        cJSON_Delete(audio_set);
+        cJSON_Delete(voice_set);
+        cJSON_Delete(stream_opts);
+        cJSON_Delete(root);
+        return NULL;
+    }
+
+    bool ok = cJSON_AddStringToObject(root, "model", m) != NULL &&
+              cJSON_AddStringToObject(root, "text", text) != NULL &&
+              cJSON_AddBoolToObject(root, "stream", 1) != NULL &&
+              cJSON_AddStringToObject(root, "language_boost", "Chinese,Yue") != NULL &&
+              cJSON_AddStringToObject(root, "output_format", "hex") != NULL &&
+              cJSON_AddBoolToObject(stream_opts, "exclude_aggregated_audio", 1) != NULL &&
+              cJSON_AddStringToObject(voice_set, "voice_id", v) != NULL &&
+              cJSON_AddNumberToObject(voice_set, "speed", (double)spd / 100.0) != NULL &&
+              cJSON_AddNumberToObject(voice_set, "vol", 1.0) != NULL &&
+              cJSON_AddNumberToObject(voice_set, "pitch", pit) != NULL &&
+              cJSON_AddNumberToObject(audio_set, "sample_rate", 32000) != NULL &&
+              cJSON_AddNumberToObject(audio_set, "bitrate", 64000) != NULL &&
+              cJSON_AddStringToObject(audio_set, "format", "mp3") != NULL &&
+              cJSON_AddNumberToObject(audio_set, "channel", 1) != NULL;
+    if (ok && emotion) {
+        ok = cJSON_AddStringToObject(voice_set, "emotion", emotion) != NULL;
+    }
+    if (!ok) {
+        cJSON_Delete(audio_set);
+        cJSON_Delete(voice_set);
+        cJSON_Delete(stream_opts);
+        cJSON_Delete(root);
+        return NULL;
+    }
+    if (!cJSON_AddItemToObject(root, "stream_options", stream_opts)) {
+        cJSON_Delete(stream_opts);
+        cJSON_Delete(voice_set);
+        cJSON_Delete(audio_set);
+        cJSON_Delete(root);
+        return NULL;
+    }
+    if (!cJSON_AddItemToObject(root, "voice_setting", voice_set)) {
+        cJSON_Delete(voice_set);
+        cJSON_Delete(audio_set);
+        cJSON_Delete(root);
+        return NULL;
+    }
+    if (!cJSON_AddItemToObject(root, "audio_setting", audio_set)) {
+        cJSON_Delete(audio_set);
+        cJSON_Delete(root);
+        return NULL;
+    }
+
+    char *json = cJSON_PrintUnformatted(root);
+    cJSON_Delete(root);
+    return json;
+}
+
+enum {
+    MM_S_SCAN = 0,
+    MM_S_COLON = 1,
+    MM_S_QUOTE = 2,
+    MM_S_HEX = 3,
+};
+
+enum {
+    MM_E_SCAN = 0,
+    MM_E_COLON = 1,
+    MM_E_VALUE = 2,
+    MM_E_AFTER_ZERO = 3,
+};
+
+static int hex_nibble(unsigned char c)
+{
+    if (c >= '0' && c <= '9') {
+        return (int)(c - '0');
+    }
+    if (c >= 'a' && c <= 'f') {
+        return 10 + (int)(c - 'a');
+    }
+    if (c >= 'A' && c <= 'F') {
+        return 10 + (int)(c - 'A');
+    }
+    return -1;
+}
+
+void hk_tts_minimax_sse_init(hk_minimax_sse_t *st)
+{
+    if (!st) {
+        return;
+    }
+    memset(st, 0, sizeof(*st));
+}
+
+size_t hk_tts_minimax_sse_feed(hk_minimax_sse_t *st,
+                               const uint8_t *in, size_t in_len,
+                               uint8_t *out, size_t out_cap)
+{
+    if (!st || !in || in_len == 0 || (!out && out_cap > 0)) {
+        return 0;
+    }
+
+    static const char audio_key[] = "\"audio\"";
+    static const size_t audio_key_len = sizeof(audio_key) - 1;
+    static const char err_key[] = "\"status_code\"";
+    static const size_t err_key_len = sizeof(err_key) - 1;
+
+    size_t written = 0;
+
+    for (size_t i = 0; i < in_len; i++) {
+        unsigned char c = in[i];
+        bool in_hex = (st->state == MM_S_HEX);
+
+        /* Advance "audio": "..." hex stream decoder. */
+        switch (st->state) {
+        case MM_S_SCAN:
+            if (c == (unsigned char)audio_key[st->match_pos]) {
+                st->match_pos++;
+                if (st->match_pos == audio_key_len) {
+                    st->state = MM_S_COLON;
+                    st->match_pos = 0;
+                }
+            } else {
+                st->match_pos = (c == '"') ? 1U : 0U;
+            }
+            break;
+
+        case MM_S_COLON:
+            if (c == ':') {
+                st->state = MM_S_QUOTE;
+            } else if (!is_ascii_space(c)) {
+                st->state = MM_S_SCAN;
+                st->match_pos = (c == '"') ? 1U : 0U;
+            }
+            break;
+
+        case MM_S_QUOTE:
+            if (c == '"') {
+                st->state = MM_S_HEX;
+                st->escaped = false;
+                st->has_hi = false;
+                st->hi_nibble = 0;
+            } else if (!is_ascii_space(c)) {
+                st->state = MM_S_SCAN;
+                st->match_pos = (c == '"') ? 1U : 0U;
+            }
+            break;
+
+        case MM_S_HEX:
+        default:
+            if (st->escaped) {
+                st->escaped = false;
+            } else if (c == '\\') {
+                st->escaped = true;
+            } else if (c == '"') {
+                st->state = MM_S_SCAN;
+                st->match_pos = 0;
+                st->has_hi = false;
+                st->hi_nibble = 0;
+                st->escaped = false;
+            } else {
+                int nib = hex_nibble(c);
+                if (nib >= 0) {
+                    if (!st->has_hi) {
+                        st->hi_nibble = (uint8_t)nib;
+                        st->has_hi = true;
+                    } else {
+                        if (written < out_cap) {
+                            out[written++] = (uint8_t)((st->hi_nibble << 4) | (uint8_t)nib);
+                        }
+                        st->has_hi = false;
+                    }
+                }
+            }
+            break;
+        }
+
+        /* Concurrently scan for non-zero "status_code": <num> outside hex payload. */
+        if (in_hex || st->api_error) {
+            continue;
+        }
+
+        switch (st->err_state) {
+        case MM_E_SCAN:
+            if (c == (unsigned char)err_key[st->err_match_pos]) {
+                st->err_match_pos++;
+                if (st->err_match_pos == err_key_len) {
+                    st->err_state = MM_E_COLON;
+                    st->err_match_pos = 0;
+                }
+            } else {
+                st->err_match_pos = (c == '"') ? 1U : 0U;
+            }
+            break;
+
+        case MM_E_COLON:
+            if (c == ':') {
+                st->err_state = MM_E_VALUE;
+            } else if (!is_ascii_space(c)) {
+                st->err_state = MM_E_SCAN;
+                st->err_match_pos = (c == '"') ? 1U : 0U;
+            }
+            break;
+
+        case MM_E_VALUE:
+            if (is_ascii_space(c)) {
+                break;
+            }
+            if (c == '-' || (c >= '1' && c <= '9')) {
+                st->api_error = true;
+                st->err_state = MM_E_SCAN;
+                st->err_match_pos = 0;
+            } else if (c == '0') {
+                st->err_state = MM_E_AFTER_ZERO;
+            } else {
+                st->err_state = MM_E_SCAN;
+                st->err_match_pos = (c == '"') ? 1U : 0U;
+            }
+            break;
+
+        case MM_E_AFTER_ZERO:
+        default:
+            if (c >= '1' && c <= '9') {
+                st->api_error = true;
+                st->err_state = MM_E_SCAN;
+                st->err_match_pos = 0;
+            } else if (c != '0') {
+                st->err_state = MM_E_SCAN;
+                st->err_match_pos = (c == '"') ? 1U : 0U;
+            }
+            break;
+        }
+    }
+
+    return written;
+}
+
 void hk_ring_init(hk_ring_t *r, uint8_t *storage, size_t cap)
 {
     if (!r) {

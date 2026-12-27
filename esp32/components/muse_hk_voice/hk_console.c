@@ -69,6 +69,8 @@ static const char *tts_mode_name(hk_tts_mode_t mode)
         return "azure";
     case HK_TTS_RELAY:
         return "relay";
+    case HK_TTS_MINIMAX:
+        return "minimax";
     case HK_TTS_OFF:
     default:
         return "off";
@@ -277,6 +279,8 @@ bool hk_console_command(const char *cmd, const char *val, const char **res_out)
             res = map_err(hk_voice_config_set_tts_mode(HK_TTS_AZURE));
         } else if (strcmp(val, "relay") == 0) {
             res = map_err(hk_voice_config_set_tts_mode(HK_TTS_RELAY));
+        } else if (strcmp(val, "minimax") == 0) {
+            res = map_err(hk_voice_config_set_tts_mode(HK_TTS_MINIMAX));
         } else if (strcmp(val, "off") == 0) {
             res = map_err(hk_voice_config_set_tts_mode(HK_TTS_OFF));
         } else {

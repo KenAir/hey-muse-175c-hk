@@ -25,7 +25,7 @@
 extern "C" {
 #endif
 
-#define HK_KEY_MAX     128
+#define HK_KEY_MAX     512
 #define HK_MODEL_MAX    48
 #define HK_VOICE_MAX    96
 #define HK_REGION_MAX   24
@@ -49,6 +49,7 @@ typedef enum {
     HK_TTS_FISH = 1,
     HK_TTS_AZURE = 2,
     HK_TTS_RELAY = 3,
+    HK_TTS_MINIMAX = 4,
 } hk_tts_mode_t;
 
 typedef struct {

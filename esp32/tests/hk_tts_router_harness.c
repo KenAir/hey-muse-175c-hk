@@ -256,6 +256,68 @@ static void test_builders(void)
     assert_json_str(r2, "voice", "alloy");
     cJSON_Delete(r2);
     cJSON_free(relay_def);
+
+    /* MiniMax Global t2a_v2 builder: defaults, pitch clamp, emotion mapping. */
+    assert(hk_tts_build_minimax_body_ex("", "", "", 100, 0, "neutral") == NULL);
+    assert(hk_tts_build_minimax_body_ex(NULL, "", "", 100, 0, "neutral") == NULL);
+
+    char *mm_def = hk_tts_build_minimax_body_ex("你好呀", "", "", 100, 0, "neutral");
+    assert(mm_def != NULL);
+    cJSON *m1 = parse_json(mm_def);
+    assert_json_str(m1, "model", HK_MINIMAX_DEFAULT_MODEL);
+    assert_json_str(m1, "text", "你好呀");
+    assert(cJSON_IsTrue(cJSON_GetObjectItem(m1, "stream")));
+    const cJSON *mso = cJSON_GetObjectItem(m1, "stream_options");
+    assert(cJSON_IsObject(mso) && cJSON_IsTrue(cJSON_GetObjectItem(mso, "exclude_aggregated_audio")));
+    assert_json_str(m1, "language_boost", "Chinese,Yue");
+    assert_json_str(m1, "output_format", "hex");
+    const cJSON *mvs = cJSON_GetObjectItem(m1, "voice_setting");
+    assert(cJSON_IsObject(mvs));
+    assert_json_str(mvs, "voice_id", HK_MINIMAX_VOICE_CUTE);
+    assert(fabs(cJSON_GetObjectItem(mvs, "speed")->valuedouble - 1.0) < 1e-6);
+    assert(fabs(cJSON_GetObjectItem(mvs, "vol")->valuedouble - 1.0) < 1e-6);
+    assert_json_num(mvs, "pitch", 0.0);
+    assert(cJSON_GetObjectItem(mvs, "emotion") == NULL);
+    const cJSON *mas = cJSON_GetObjectItem(m1, "audio_setting");
+    assert(cJSON_IsObject(mas));
+    assert_json_num(mas, "sample_rate", 32000.0);
+    assert_json_num(mas, "bitrate", 64000.0);
+    assert_json_str(mas, "format", "mp3");
+    assert_json_num(mas, "channel", 1.0);
+    cJSON_Delete(m1);
+    cJSON_free(mm_def);
+
+    char *mm_lo = hk_tts_build_minimax_body_ex("好開心", "speech-2.8-hd", HK_MINIMAX_VOICE_GENTLE,
+                                               120, -15, "cheerful");
+    cJSON *m2 = parse_json(mm_lo);
+    assert_json_str(m2, "model", "speech-2.8-hd");
+    const cJSON *mvs2 = cJSON_GetObjectItem(m2, "voice_setting");
+    assert_json_str(mvs2, "voice_id", HK_MINIMAX_VOICE_GENTLE);
+    assert(fabs(cJSON_GetObjectItem(mvs2, "speed")->valuedouble - 1.2) < 1e-6);
+    assert_json_num(mvs2, "pitch", -12.0);
+    assert_json_str(mvs2, "emotion", "happy");
+    cJSON_Delete(m2);
+    cJSON_free(mm_lo);
+
+    char *mm_hi = hk_tts_build_minimax_body_ex("嘩", NULL, NULL, 90, 15, "excited");
+    cJSON *m3 = parse_json(mm_hi);
+    const cJSON *mvs3 = cJSON_GetObjectItem(m3, "voice_setting");
+    assert_json_num(mvs3, "pitch", 12.0);
+    assert_json_str(mvs3, "emotion", "surprised");
+    cJSON_Delete(m3);
+    cJSON_free(mm_hi);
+
+    char *mm_gentle = hk_tts_build_minimax_body_ex("慢慢講", NULL, NULL, 100, 3, "gentle");
+    cJSON *m4 = parse_json(mm_gentle);
+    assert_json_str(cJSON_GetObjectItem(m4, "voice_setting"), "emotion", "calm");
+    cJSON_Delete(m4);
+    cJSON_free(mm_gentle);
+
+    char *mm_whisper = hk_tts_build_minimax_body_ex("細聲", NULL, NULL, 100, 0, "whisper");
+    cJSON *m5 = parse_json(mm_whisper);
+    assert_json_str(cJSON_GetObjectItem(m5, "voice_setting"), "emotion", "calm");
+    cJSON_Delete(m5);
+    cJSON_free(mm_whisper);
 }
 
 static void test_ring(void)
@@ -428,6 +490,17 @@ static void test_router_state_machine(void)
     p->cancel();
     assert(p->state() == MUSE_TTS_IDLE);
 
+    /* MiniMax requires tts_key; with key it starts cleanly. */
+    assert(hk_voice_config_set_tts_mode(HK_TTS_MINIMAX) == 0);
+    assert(hk_voice_config_set_tts_key("") == 0);
+    assert(p->start("測試 MiniMax") == false);
+    assert(hk_voice_config_set_tts_key("mm-test-dummy-0001") == 0);
+    assert(p->start("測試 MiniMax") == true);
+    uint32_t g6 = hk_tts_host_last_gen();
+    assert(g6 != g5);
+    p->cancel();
+    assert(p->state() == MUSE_TTS_IDLE);
+
     /* hk_tts_test_speak() also returns false when TTS is turned OFF. */
     assert(hk_voice_config_set_tts_mode(HK_TTS_OFF) == 0);
     assert(hk_tts_test_speak() == false);
@@ -492,11 +565,87 @@ static void test_sentence_split_and_id3(void)
     assert(skip_rem == 0);
 }
 
+static void test_minimax_sse(void)
+{
+    static const char sse[] =
+        "data: {\"data\":{\"audio\":\"FFfb9000deAD\",\"status\":1},\"extra_info\":{\"audio_length\":123},\"base_resp\":{\"status_code\":0,\"status_msg\":\"success\"}}\n\n"
+        "data: {\"data\":{ \"audio\" : \"beef0123456789abcdef\" ,\"status\":1},\"base_resp\":{\"status_code\": 0}}\n\n"
+        "data: {\"data\":{\"audio\":\"\",\"status\":2},\"base_resp\":{\"status_code\":0}}\n\n";
+    static const uint8_t expected[] = {
+        0xFF, 0xFB, 0x90, 0x00, 0xDE, 0xAD,
+        0xBE, 0xEF, 0x01, 0x23, 0x45, 0x67, 0x89, 0xAB, 0xCD, 0xEF,
+    };
+
+    const size_t sse_len = strlen(sse);
+    uint8_t out[64];
+    hk_minimax_sse_t st;
+
+    /* Single-shot decode. */
+    hk_tts_minimax_sse_init(&st);
+    size_t n = hk_tts_minimax_sse_feed(&st, (const uint8_t *)sse, sse_len, out, sizeof(out));
+    assert(n == sizeof(expected));
+    assert(memcmp(out, expected, sizeof(expected)) == 0);
+    assert(st.api_error == false);
+
+    /* Byte-by-byte (split "audio":" key and odd hex nibble across reads). */
+    hk_tts_minimax_sse_init(&st);
+    size_t total = 0;
+    for (size_t i = 0; i < sse_len; i++) {
+        uint8_t tmp[4];
+        size_t w = hk_tts_minimax_sse_feed(&st, (const uint8_t *)(sse + i), 1, tmp, sizeof(tmp));
+        assert(total + w <= sizeof(out));
+        if (w > 0) {
+            memcpy(out + total, tmp, w);
+            total += w;
+        }
+    }
+    assert(total == sizeof(expected));
+    assert(memcmp(out, expected, sizeof(expected)) == 0);
+    assert(st.api_error == false);
+
+    /* Overlapping quote prefix ""audio":" still matches cleanly. */
+    static const char overlap[] = "{\"x\":\"\"audio\":\"0a0B\"}";
+    hk_tts_minimax_sse_init(&st);
+    n = hk_tts_minimax_sse_feed(&st, (const uint8_t *)overlap, strlen(overlap), out, sizeof(out));
+    assert(n == 2 && out[0] == 0x0A && out[1] == 0x0B && st.api_error == false);
+
+    /* Non-zero status_code (1004, -1, 01) sets api_error both whole and byte-by-byte. */
+    static const char err_1004[] = "{\"base_resp\":{\"status_code\":1004,\"status_msg\":\"login fail\"}}";
+    hk_tts_minimax_sse_init(&st);
+    assert(hk_tts_minimax_sse_feed(&st, (const uint8_t *)err_1004, strlen(err_1004), out, sizeof(out)) == 0);
+    assert(st.api_error == true);
+
+    hk_tts_minimax_sse_init(&st);
+    for (size_t i = 0; i < strlen(err_1004); i++) {
+        (void)hk_tts_minimax_sse_feed(&st, (const uint8_t *)(err_1004 + i), 1, out, sizeof(out));
+    }
+    assert(st.api_error == true);
+
+    static const char err_neg[] = "{\"base_resp\":{\"status_code\": -1}}";
+    hk_tts_minimax_sse_init(&st);
+    assert(hk_tts_minimax_sse_feed(&st, (const uint8_t *)err_neg, strlen(err_neg), out, sizeof(out)) == 0);
+    assert(st.api_error == true);
+
+    static const char err_01[] = "{\"base_resp\":{\"status_code\":01}}";
+    hk_tts_minimax_sse_init(&st);
+    assert(hk_tts_minimax_sse_feed(&st, (const uint8_t *)err_01, strlen(err_01), out, sizeof(out)) == 0);
+    assert(st.api_error == true);
+
+    /* Output cap guard: never writes past out_cap. */
+    uint8_t guarded[4] = {0xAA, 0xAA, 0x55, 0x55};
+    static const char cap_json[] = "{\"audio\":\"01020304\"}";
+    hk_tts_minimax_sse_init(&st);
+    n = hk_tts_minimax_sse_feed(&st, (const uint8_t *)cap_json, strlen(cap_json), guarded, 2);
+    assert(n == 2 && guarded[0] == 0x01 && guarded[1] == 0x02);
+    assert(guarded[2] == 0x55 && guarded[3] == 0x55);
+}
+
 int main(void)
 {
     test_sanitize();
     test_sentence_split_and_id3();
     test_builders();
+    test_minimax_sse();
     test_ring();
     test_router_state_machine();
     puts("OK");

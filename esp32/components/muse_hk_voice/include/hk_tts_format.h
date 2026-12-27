@@ -72,6 +72,35 @@ char *hk_tts_build_relay_body_ex(const char *text, const char *model, const char
 /* Convenience wrapper calling hk_tts_build_relay_body_ex(..., 100). */
 char *hk_tts_build_relay_body(const char *text, const char *model, const char *voice);
 
+/* Builds MiniMax Global t2a_v2 streaming JSON body with language_boost
+ * "Chinese,Yue", hex MP3 output (32 kHz / 64 kbps mono), speed_pct / 100.0,
+ * pitch clamped to [-12, 12], and tone mapped to MiniMax emotion.
+ * Free the returned buffer with cJSON_free(). */
+char *hk_tts_build_minimax_body_ex(const char *text, const char *model,
+                                   const char *voice_id, uint8_t speed_pct,
+                                   int8_t pitch_pct, const char *tone);
+
+/* Zero-heap, split-read-safe streaming SSE hex-to-MP3 decoder for MiniMax
+ * t2a_v2 responses (works for both SSE data: {...} lines and plain JSON). */
+typedef struct {
+    uint8_t state;
+    uint8_t match_pos;
+    uint8_t hi_nibble;
+    bool has_hi;
+    bool escaped;
+    uint8_t err_match_pos;
+    uint8_t err_state;
+    bool api_error;
+} hk_minimax_sse_t;
+
+void hk_tts_minimax_sse_init(hk_minimax_sse_t *st);
+
+/* Feeds `in_len` bytes into the decoder, writing decoded MP3 bytes into `out`
+ * (never exceeding `out_cap`). Returns the exact number of bytes written. */
+size_t hk_tts_minimax_sse_feed(hk_minimax_sse_t *st,
+                               const uint8_t *in, size_t in_len,
+                               uint8_t *out, size_t out_cap);
+
 /* Lock-free SPSC byte ring buffer using C11 acquire/release atomics.
  * Usable capacity is (cap - 1) bytes when cap >= 2.
  * hk_ring_write() is single-producer only; hk_ring_read() is single-consumer only. */

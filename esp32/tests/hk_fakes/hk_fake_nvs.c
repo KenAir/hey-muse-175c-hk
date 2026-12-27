@@ -25,7 +25,7 @@
 #define MAX_ENTRIES 32
 #define MAX_NS_LEN  16
 #define MAX_KEY_LEN 16
-#define MAX_STR_LEN 256
+#define MAX_STR_LEN 520
 
 typedef enum {
     ENTRY_NONE = 0,

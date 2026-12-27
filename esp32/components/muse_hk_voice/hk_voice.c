@@ -45,6 +45,8 @@ static const char *tts_mode_label_for(hk_tts_mode_t mode)
         return "Azure";
     case HK_TTS_RELAY:
         return "Relay";
+    case HK_TTS_MINIMAX:
+        return "MiniMax";
     case HK_TTS_OFF:
     default:
         return "Off";
@@ -93,6 +95,9 @@ static const char *ui_cycle_tts_mode(void)
         next = HK_TTS_RELAY;
         break;
     case HK_TTS_RELAY:
+        next = HK_TTS_MINIMAX;
+        break;
+    case HK_TTS_MINIMAX:
     default:
         next = HK_TTS_OFF;
         break;

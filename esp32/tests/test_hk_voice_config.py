@@ -172,6 +172,12 @@ class HkVoiceStaticContractTest(unittest.TestCase):
         self.assertIn('HK_FISH_DEFAULT_MODEL       "s3-pro"', presets_h)
         self.assertIn('HK_FISH_DEFAULT_VOICE_ID    ""', presets_h)
         self.assertIn('HK_STT_DEFAULT_MODEL        "gemini-2.5-flash-lite"', presets_h)
+        self.assertIn('HK_MINIMAX_DEFAULT_MODEL   "speech-2.8-turbo"', presets_h)
+        self.assertIn("#define HK_KEY_MAX     512", cfg_h)
+        self.assertIn("HK_TTS_MINIMAX = 4", cfg_h)
+
+        cfg_c = (COMP / "hk_voice_config.c").read_text(encoding="utf-8")
+        self.assertIn("MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT", cfg_c)
 
         console_c = (COMP / "hk_console.c").read_text(encoding="utf-8")
         self.assertNotIn("muse_console_write(", console_c)

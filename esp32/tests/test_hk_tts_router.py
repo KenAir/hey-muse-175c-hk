@@ -122,6 +122,11 @@ class HkTtsStaticContractTest(unittest.TestCase):
         self.assertIn("hk_tts_build_fish_body_ex", router_src)
         self.assertIn("hk_tts_build_azure_ssml_ex", router_src)
         self.assertIn("hk_tts_build_relay_body_ex", router_src)
+        self.assertIn("hk_tts_build_minimax_body_ex", router_src)
+        self.assertIn("hk_tts_minimax_sse_init", router_src)
+        self.assertIn("hk_tts_minimax_sse_feed", router_src)
+        self.assertIn("https://api.minimax.io/v1/t2a_v2", router_src)
+        self.assertIn("HK_TTS_DECODE_CHUNK_BYTES", router_src)
         self.assertIn("HK_TTS_RING_BYTES 65536", (COMP / "include" / "hk_tts_router.h").read_text(encoding="utf-8"))
         self.assertIn("HK_TTS_MAX_TEXT_BYTES 600", (COMP / "include" / "hk_tts_format.h").read_text(encoding="utf-8"))
 
