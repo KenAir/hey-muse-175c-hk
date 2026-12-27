@@ -286,7 +286,7 @@ limitations under the License.
         <h2 data-i18n="voice.heading">廣東話語音精靈（STT &amp; TTS 設定）</h2>
       </div>
       <div class="step-body">
-        <p class="note" data-i18n="voice.intro">經 USB 直接讀取及設定裝置的介面語言、廣東話語音辨識（預設 Muse 原生，Gemini 為選填）與發聲引擎（Fish Audio / Azure zh-HK / 自訂 Relay）。金鑰唔會顯示明文，只會喺裝置上安全保存。</p>
+        <p class="note" data-i18n="voice.intro">經 USB 直接讀取及設定裝置的介面語言、廣東話語音辨識（預設 Muse 原生，Gemini 為選填）與發聲引擎（MiniMax Global / Cloudflare Edge TTS / Azure zh-HK / Fish Audio / 自訂 Relay）。金鑰唔會顯示明文，只會喺裝置上安全保存。</p>
         <div class="button-row">
           <button id="voice-read" class="button secondary" type="button" data-i18n="voice.read" disabled>讀取目前語音設定</button>
         </div>
@@ -329,10 +329,12 @@ limitations under the License.
 
             <label class="field" for="voice-tts" data-i18n="voice.ttsLabel">廣東話發聲引擎（TTS）</label>
             <select id="voice-tts">
-              <option value="fish" data-i18n="voice.ttsFish">Fish Audio（s3-pro-free 免費 / s3-pro 付費，自然廣東話）</option>
-              <option value="azure" data-i18n="voice.ttsAzure">Azure Speech zh-HK（F0 免費 50 萬字／月，純正香港粵語）</option>
-              <option value="relay" data-i18n="voice.ttsRelay">OpenAI 相容 / 自訂 Relay</option>
-              <option value="off" data-i18n="voice.ttsOff">靜音純字幕</option>
+              <option value="minimax" selected data-i18n="voice.ttsMinimax">MiniMax Global（推薦，極自然廣東話）</option>
+              <option value="edge_cf" data-i18n="voice.ttsEdgeCf">Cloudflare Edge TTS（免費・免信用卡・工作坊推薦）</option>
+              <option value="azure" data-i18n="voice.ttsAzure">Azure Speech（免費 F0・每月 50 萬字）</option>
+              <option value="fish" data-i18n="voice.ttsFish">Fish Audio（免費 s3-pro-free / 自訂聲模）</option>
+              <option value="relay" data-i18n="voice.ttsRelay">OpenAI 相容 / 自訂中繼（進階）</option>
+              <option value="off" data-i18n="voice.ttsOff">關閉（純字幕）</option>
             </select>
 
             <div class="voice-group" id="voice-tts-key-row">
@@ -341,29 +343,76 @@ limitations under the License.
                 <input id="voice-tts-key" type="password" autocomplete="off" spellcheck="false">
                 <button id="voice-tts-key-toggle" class="button secondary small" type="button" data-i18n="voice.showKey">顯示</button>
               </div>
-              <p class="note" data-i18n="voice.ttsKeyNote">留空會保留裝置內已儲存的金鑰；若自訂 Relay 無須認證可留空。</p>
+              <p class="note" id="voice-tts-key-note" data-i18n="voice.ttsKeyNoteMinimax">支援最長 512 字元的 MiniMax Global API Key（JWT / sk-api-）；留空會保留裝置內已儲存的金鑰。</p>
               <label class="checkbox"><input type="checkbox" id="voice-tts-key-clear"> <span data-i18n="voice.clearSavedKey">清除裝置內已儲存的金鑰</span></label>
             </div>
 
-            <div class="voice-group" id="voice-tts-fish-fields">
-              <label class="field" for="voice-tts-fish-model" data-i18n="voice.fishModelLabel">Fish 模型</label>
-              <input id="voice-tts-fish-model" type="text" value="s3-pro" autocomplete="off" spellcheck="false">
-              <p class="note" data-i18n="voice.fishModelHint">預設 s3-pro；可填 s3-pro-free（免費額度）或 s3-pro（付費低延遲）</p>
+            <div class="voice-group" id="voice-tts-minimax-fields">
+              <label class="field" for="voice-minimax-model" data-i18n="voice.minimaxModelLabel">MiniMax 模型</label>
+              <select id="voice-minimax-model">
+                <option value="speech-2.8-turbo" data-i18n="voice.minimax.model.28turbo">speech-2.8-turbo（推薦，最新快速低延遲）</option>
+                <option value="speech-2.6-turbo" data-i18n="voice.minimax.model.26turbo">speech-2.6-turbo（穩定快速）</option>
+                <option value="speech-02-turbo" data-i18n="voice.minimax.model.02turbo">speech-02-turbo（舊版快速）</option>
+                <option value="speech-2.8-hd" data-i18n="voice.minimax.model.28hd">speech-2.8-hd（高音質，稍慢）</option>
+              </select>
+              <label class="field" for="voice-minimax-voice" data-i18n="voice.minimaxVoiceLabel">MiniMax 廣東話聲線</label>
+              <select id="voice-minimax-voice">
+                <option value="Cantonese_CuteGirl" data-i18n="voice.minimax.voice.cute">可愛女孩（Cantonese_CuteGirl）</option>
+                <option value="Cantonese_GentleLady" data-i18n="voice.minimax.voice.gentle">溫柔女聲（Cantonese_GentleLady）</option>
+                <option value="Cantonese_KindWoman" data-i18n="voice.minimax.voice.kind">親切女聲（Cantonese_KindWoman）</option>
+                <option value="Cantonese_PlayfulMan" data-i18n="voice.minimax.voice.playful">活潑男聲（Cantonese_PlayfulMan）</option>
+                <option value="Cantonese_ProfessionalHost（F）" data-i18n="voice.minimax.voice.hostf">專業女主持（Cantonese_ProfessionalHost（F））</option>
+                <option value="Cantonese_ProfessionalHost（M）" data-i18n="voice.minimax.voice.hostm">專業男主持（Cantonese_ProfessionalHost（M））</option>
+                <option value="__custom__" data-i18n="voice.minimaxCustomOption">自訂／克隆 Voice ID…</option>
+              </select>
+              <div id="voice-minimax-voice-custom-row" hidden>
+                <label class="field" for="voice-minimax-voice-custom" data-i18n="voice.minimaxVoiceCustomLabel">自訂 MiniMax Voice ID</label>
+                <input id="voice-minimax-voice-custom" type="text" autocomplete="off" spellcheck="false">
+              </div>
+            </div>
+
+            <div class="voice-group" id="voice-tts-edge-fields" hidden>
+              <label class="field" for="voice-edge-voice" data-i18n="voice.edgeVoiceLabel">Cloudflare Edge 廣東話聲線</label>
+              <select id="voice-edge-voice">
+                <option value="zh-HK-HiuGaaiNeural" data-i18n="voice.edge.hiugaai">曉佳・活潑女聲（zh-HK-HiuGaaiNeural）</option>
+                <option value="zh-HK-HiuMaanNeural" data-i18n="voice.edge.hiumaan">曉曼・自然女聲（zh-HK-HiuMaanNeural）</option>
+                <option value="zh-HK-WanLungNeural" data-i18n="voice.edge.wanlung">雲龍・沉穩男聲（zh-HK-WanLungNeural）</option>
+              </select>
+              <label class="field" for="voice-edge-url" data-i18n="voice.edgeUrlLabel">Cloudflare Worker 網址</label>
+              <input id="voice-edge-url" type="url" placeholder="https://your-worker.workers.dev/v1/audio/speech" autocomplete="off" spellcheck="false">
+              <p class="note" data-i18n="voice.edgeUrlNote">貼上部署完成的 https://&lt;worker&gt;.workers.dev/v1/audio/speech 網址。無密碼時上方 API Key 可留空。</p>
+            </div>
+
+            <div class="voice-group" id="voice-tts-fish-fields" hidden>
+              <label class="field" for="voice-fish-model" data-i18n="voice.fishModelLabel">Fish 模型</label>
+              <select id="voice-fish-model">
+                <option value="s3-pro-free" data-i18n="voice.fish.model.s3free">s3-pro-free（免費額度）</option>
+                <option value="s3-pro" selected data-i18n="voice.fish.model.s3">s3-pro（付費低延遲）</option>
+                <option value="s2-pro" data-i18n="voice.fish.model.s2">s2-pro（舊版）</option>
+                <option value="s1" data-i18n="voice.fish.model.s1">s1（精簡版）</option>
+                <option value="__custom__" data-i18n="voice.fishModelCustomOption">自訂模型名稱…</option>
+              </select>
+              <div id="voice-fish-model-custom-row" hidden>
+                <label class="field" for="voice-fish-model-custom" data-i18n="voice.fishModelCustomLabel">自訂 Fish 模型名稱</label>
+                <input id="voice-fish-model-custom" type="text" autocomplete="off" spellcheck="false">
+              </div>
               <label class="field" for="voice-tts-fish-voice" data-i18n="voice.fishVoiceLabel">Fish Reference ID（選填）</label>
               <input id="voice-tts-fish-voice" type="text" autocomplete="off" spellcheck="false">
-              <label class="field" for="voice-tts-tone" data-i18n="voice.toneLabel">語氣風格（Fish Audio）</label>
-              <select id="voice-tts-tone">
-                <option value="neutral" data-i18n="voice.tone.neutral">自然預設（neutral）</option>
-                <option value="cheerful" data-i18n="voice.tone.cheerful">開心活潑（cheerful）</option>
-                <option value="excited" data-i18n="voice.tone.excited">興奮熱情（excited）</option>
-                <option value="gentle" data-i18n="voice.tone.gentle">溫柔輕聲（gentle）</option>
-                <option value="whisper" data-i18n="voice.tone.whisper">耳語低聲（whisper）</option>
-              </select>
             </div>
 
             <div class="voice-group" id="voice-tts-azure-fields" hidden>
-              <label class="field" for="voice-tts-region" data-i18n="voice.azureRegionLabel">Azure 區域（Region）</label>
-              <input id="voice-tts-region" type="text" value="eastasia" autocomplete="off" spellcheck="false">
+              <label class="field" for="voice-azure-region" data-i18n="voice.azureRegionLabel">Azure 區域（Region）</label>
+              <select id="voice-azure-region">
+                <option value="eastasia" data-i18n="voice.azure.region.eastasia">香港／東亞（eastasia）</option>
+                <option value="southeastasia" data-i18n="voice.azure.region.southeastasia">新加坡／東南亞（southeastasia）</option>
+                <option value="eastus" data-i18n="voice.azure.region.eastus">美東（eastus）</option>
+                <option value="japaneast" data-i18n="voice.azure.region.japaneast">東京／日本東部（japaneast）</option>
+                <option value="__custom__" data-i18n="voice.azureRegionCustomOption">其他區域…</option>
+              </select>
+              <div id="voice-azure-region-custom-row" hidden>
+                <label class="field" for="voice-azure-region-custom" data-i18n="voice.azureRegionCustomLabel">自訂 Azure 區域</label>
+                <input id="voice-azure-region-custom" type="text" autocomplete="off" spellcheck="false">
+              </div>
               <label class="field" for="voice-tts-azure-preset" data-i18n="voice.azurePresetLabel">Azure zh-HK 預設聲線</label>
               <select id="voice-tts-azure-preset">
                 <option value="zh-HK-HiuMaanNeural" data-i18n="voice.azure.hiumaan">曉曼 HiuMaan（女聲、自然，zh-HK-HiuMaanNeural）</option>
@@ -374,11 +423,6 @@ limitations under the License.
               <div id="voice-tts-azure-custom-row" hidden>
                 <label class="field" for="voice-tts-azure-custom" data-i18n="voice.azureCustomLabel">自訂 Azure Voice 名稱</label>
                 <input id="voice-tts-azure-custom" type="text" autocomplete="off" spellcheck="false">
-              </div>
-              <label class="field" for="voice-tts-pitch" data-i18n="voice.pitchLabel">音調高低（Azure SSML）</label>
-              <div class="range-row">
-                <input id="voice-tts-pitch" type="range" min="-15" max="15" step="1" value="0">
-                <output id="voice-tts-pitch-out" for="voice-tts-pitch"></output>
               </div>
             </div>
 
@@ -397,6 +441,25 @@ limitations under the License.
               <div class="range-row">
                 <input id="voice-tts-speed" type="range" min="70" max="140" step="5" value="100">
                 <output id="voice-tts-speed-out" for="voice-tts-speed"></output>
+              </div>
+            </div>
+
+            <div class="voice-group" id="voice-tts-tone-row">
+              <label class="field" for="voice-tts-tone" data-i18n="voice.toneLabel">語氣風格（MiniMax / Fish Audio）</label>
+              <select id="voice-tts-tone">
+                <option value="neutral" data-i18n="voice.tone.neutral">自然預設（neutral）</option>
+                <option value="cheerful" data-i18n="voice.tone.cheerful">開心活潑（cheerful）</option>
+                <option value="excited" data-i18n="voice.tone.excited">興奮熱情（excited）</option>
+                <option value="gentle" data-i18n="voice.tone.gentle">溫柔輕聲（gentle）</option>
+                <option value="whisper" data-i18n="voice.tone.whisper">耳語低聲（whisper）</option>
+              </select>
+            </div>
+
+            <div class="voice-group" id="voice-tts-pitch-row">
+              <label class="field" for="voice-tts-pitch" data-i18n="voice.pitchLabel">音調高低（MiniMax ±12% / Azure ±15%）</label>
+              <div class="range-row">
+                <input id="voice-tts-pitch" type="range" min="-15" max="15" step="1" value="0">
+                <output id="voice-tts-pitch-out" for="voice-tts-pitch"></output>
               </div>
             </div>
           </fieldset>
@@ -482,7 +545,7 @@ limitations under the License.
     </section>
 
     <footer class="note">
-      <span data-i18n="footer.boot.before">搵唔到裝置？部分開發板需按住 </span><strong>BOOT</strong><span data-i18n="footer.boot.after"> 同時插入 USB。</span><span data-i18n="footer.built.before"> 建置版本：</span><a id="commit" href="https://github.com/meta/muse-gadget-sdk">main</a><span data-i18n="footer.built.after"></span>
+      <span data-i18n="footer.boot.before">搵唔到裝置？部分開發板需按住 </span><strong>BOOT</strong><span data-i18n="footer.boot.after"> 同時插入 USB。</span><span data-i18n="footer.built.before"> 建置版本：</span><a id="commit" href="https://github.com/KenAir/hey-muse-175c-hk">main</a><span data-i18n="footer.built.after"></span>
       <div class="footer-log">
         <button id="save-log-footer" class="button secondary small" type="button" data-i18n="log.save">下載紀錄（已遮蔽金鑰）</button>
       </div>

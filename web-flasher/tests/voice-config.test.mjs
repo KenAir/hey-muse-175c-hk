@@ -24,8 +24,16 @@ const dir = fileURLToPath(new URL("../", import.meta.url));
 const { readGadgetVersion } = await import("../version-read.js");
 const {
   AZURE_DEFAULT_REGION,
+  AZURE_REGIONS,
   AZURE_VOICES,
+  EDGE_DEFAULT_VOICE,
+  EDGE_VOICES,
   FISH_DEFAULT_MODEL,
+  FISH_MODELS,
+  HK_KEY_MAX,
+  MINIMAX_DEFAULT_MODEL,
+  MINIMAX_MODELS,
+  MINIMAX_VOICES,
   RELAY_DEFAULT_MODEL,
   STT_MODELS,
   TTS_DEFAULT_TONE,
@@ -34,6 +42,7 @@ const {
   TTS_TONES,
   VoiceConfigSession,
   buildVoiceCommands,
+  detectUiTtsMode,
   formatTtsPitch,
   formatTtsSpeed,
   isTtsKeyMissing,
@@ -42,6 +51,7 @@ const {
   parseVoiceStatus,
   validateKeySafe,
   validateRelayUrl,
+  validateTokenSafe,
   validateTtsPitch,
   validateTtsSpeed,
   validateTtsTone,
@@ -190,6 +200,17 @@ test("parseVoiceStatus parses minimal and full @voice lines and ignores other li
   assert.throws(() => parseVoiceStatus('@voice {"ui_lang":"fr","stt":"gemini","stt_key_set":true,"tts":"fish","tts_key_set":false}'));
   assert.throws(() => parseVoiceStatus('@voice {"ui_lang":"zh_hk","stt":"whisper","stt_key_set":true,"tts":"fish","tts_key_set":false}'));
   assert.throws(() => parseVoiceStatus('@voice {"ui_lang":"zh_hk","stt":"gemini","stt_key_set":true,"tts":"polly","tts_key_set":false}'));
+
+  const minimax = parseVoiceStatus(
+    '@voice {"ui_lang":"zh_hk","stt":"muse","stt_key_set":false,"tts":"minimax","tts_key_set":true,'
+    + '"tts_model":"speech-2.8-turbo","tts_voice":"Cantonese_ProfessionalHost（F）","tts_speed":105,"tts_pitch":-4,"tts_tone":"gentle"}',
+  );
+  assert.equal(minimax.tts, "minimax");
+  assert.equal(minimax.tts_key_set, true);
+  assert.equal(minimax.tts_model, "speech-2.8-turbo");
+  assert.equal(minimax.tts_voice, "Cantonese_ProfessionalHost（F）");
+  assert.equal(minimax.tts_pitch, -4);
+  assert.equal(minimax.tts_tone, "gentle");
 });
 
 test("buildVoiceCommands emits mode-scoped ordered lines and preserves saved fields", () => {
@@ -364,6 +385,97 @@ test("buildVoiceCommands emits mode-scoped ordered lines and preserves saved fie
   assert.equal(formatTtsPitch(5), "+5%");
   assert.equal(formatTtsPitch(-5), "-5%");
 
+  // minimax: emits model, UTF-8 Cantonese voice ID, 350-char key, speed, pitch & tone.
+  const longKey350 = `sk-api-${"A".repeat(343)}`;
+  assert.equal(HK_KEY_MAX, 512);
+  assert.equal(longKey350.length, 350);
+  assert.deepEqual(
+    buildVoiceCommands({
+      uiLang: "zh_hk",
+      stt: "muse",
+      tts: "minimax",
+      ttsKey: longKey350,
+      ttsModel: MINIMAX_DEFAULT_MODEL,
+      ttsVoice: "Cantonese_ProfessionalHost（F）",
+      ttsSpeed: 105,
+      ttsPitch: -3,
+      ttsTone: "cheerful",
+      hint: true,
+    }),
+    [
+      ">ui_lang=zh_hk",
+      ">voice.stt=muse",
+      ">voice.stt_model=gemini-2.5-flash-lite",
+      ">voice.tts=minimax",
+      `>voice.tts_key=${longKey350}`,
+      ">voice.tts_model=speech-2.8-turbo",
+      ">voice.tts_voice=Cantonese_ProfessionalHost（F）",
+      ">voice.tts_speed=105",
+      ">voice.tts_pitch=-3",
+      ">voice.tts_tone=cheerful",
+      ">voice.hint=1",
+    ],
+  );
+  assert.equal(validateKeySafe(longKey350), true);
+  assert.equal(validateKeySafe("k".repeat(512)), true);
+  assert.equal(validateKeySafe("k".repeat(513)), false);
+  assert.throws(() => buildVoiceCommands({ uiLang: "zh_hk", stt: "muse", tts: "minimax", ttsKey: "k".repeat(513) }));
+  assert.equal(validateTokenSafe("Cantonese_ProfessionalHost（M）", 96), true);
+  assert.equal(validateTokenSafe("你".repeat(33), 96), false); // 99 UTF-8 bytes > 96
+  assert.equal(MINIMAX_MODELS.length, 4);
+  assert.equal(MINIMAX_VOICES.length, 6);
+  assert.equal(EDGE_VOICES.length, 3);
+  assert.equal(FISH_MODELS.length, 4);
+  assert.equal(AZURE_REGIONS.length, 4);
+
+  // edge_cf: maps to firmware relay + tts-1 + validated Worker URL + optional key + speed.
+  assert.deepEqual(
+    buildVoiceCommands({
+      uiLang: "zh_hk",
+      stt: "muse",
+      tts: "edge_cf",
+      ttsKey: "",
+      ttsVoice: EDGE_DEFAULT_VOICE,
+      ttsUrl: "https://my-edge.example.workers.dev/v1/audio/speech",
+      ttsSpeed: 110,
+      hint: true,
+    }),
+    [
+      ">ui_lang=zh_hk",
+      ">voice.stt=muse",
+      ">voice.stt_model=gemini-2.5-flash-lite",
+      ">voice.tts=relay",
+      ">voice.tts_model=tts-1",
+      ">voice.tts_voice=zh-HK-HiuGaaiNeural",
+      ">voice.tts_url=https://my-edge.example.workers.dev/v1/audio/speech",
+      ">voice.tts_speed=110",
+      ">voice.hint=1",
+    ],
+  );
+  assert.throws(() =>
+    buildVoiceCommands({
+      uiLang: "zh_hk",
+      stt: "muse",
+      tts: "edge_cf",
+      ttsVoice: EDGE_DEFAULT_VOICE,
+      ttsUrl: "http://example.com/v1/audio/speech",
+    }),
+  );
+
+  // detectUiTtsMode restores edge_cf for Cloudflare workers.dev URLs or Edge HK voices.
+  assert.equal(detectUiTtsMode({ tts: "relay", tts_voice: "zh-HK-HiuGaaiNeural", tts_url: "" }), "edge_cf");
+  assert.equal(
+    detectUiTtsMode({ tts: "relay", tts_voice: "custom", tts_url: "https://abc.workers.dev/v1/audio/speech" }),
+    "edge_cf",
+  );
+  assert.equal(
+    detectUiTtsMode({ tts: "relay", tts_voice: "alloy", tts_url: "https://tts.example.com/v1/audio/speech" }),
+    "relay",
+  );
+  assert.equal(detectUiTtsMode({ tts: "minimax", tts_voice: "Cantonese_CuteGirl", tts_url: "" }), "minimax");
+
+  assert.equal(isTtsKeyMissing({ tts: "minimax", tts_key_set: false }), true);
+  assert.equal(isTtsKeyMissing({ tts: "minimax", tts_key_set: true }), false);
   assert.equal(isTtsKeyMissing({ tts: "fish", tts_key_set: false }), true);
   assert.equal(isTtsKeyMissing({ tts: "azure", tts_key_set: false }), true);
   assert.equal(isTtsKeyMissing({ tts: "fish", tts_key_set: true }), false);
@@ -700,10 +812,26 @@ test("index.html keeps strict CSP and 4-step HK workshop controls", async () => 
     "voice-stt-key",
     "voice-tts",
     "voice-tts-key",
+    "voice-tts-key-note",
+    "voice-tts-minimax-fields",
+    "voice-minimax-model",
+    "voice-minimax-voice",
+    "voice-minimax-voice-custom",
+    "voice-tts-edge-fields",
+    "voice-edge-voice",
+    "voice-edge-url",
+    "voice-tts-fish-fields",
+    "voice-fish-model",
+    "voice-fish-model-custom",
+    "voice-tts-azure-fields",
+    "voice-azure-region",
+    "voice-azure-region-custom",
     "voice-tts-url",
-    "voice-tts-region",
+    "voice-tts-speed-row",
     "voice-tts-speed",
     "voice-tts-speed-out",
+    "voice-tts-tone-row",
+    "voice-tts-pitch-row",
     "voice-tts-pitch",
     "voice-tts-pitch-out",
     "voice-tts-tone",
@@ -714,6 +842,14 @@ test("index.html keeps strict CSP and 4-step HK workshop controls", async () => 
   ]) {
     assert.ok(html.includes(`id="${id}"`), `missing #${id}`);
   }
+  assert.match(html, /<option value="minimax" selected data-i18n="voice\.ttsMinimax">/);
+  assert.match(html, /<option value="edge_cf" data-i18n="voice\.ttsEdgeCf">/);
+  assert.match(html, /<select id="voice-minimax-model">/);
+  assert.match(html, /<select id="voice-minimax-voice">/);
+  assert.match(html, /<select id="voice-edge-voice">/);
+  assert.match(html, /<select id="voice-azure-region">/);
+  assert.match(html, /<select id="voice-fish-model">/);
+  assert.match(html, /<a id="commit" href="https:\/\/github\.com\/KenAir\/hey-muse-175c-hk">main<\/a>/);
   assert.match(html, /<option value="muse" selected data-i18n="voice\.sttMuse">/);
   assert.match(html, /data-i18n="backup\.durationWarning"/);
   assert.match(html, /id="post-flash-zh-hk"[^>]*\bchecked\b/);

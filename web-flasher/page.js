@@ -26,9 +26,14 @@ import { createTokenMemory } from "./token-memory.js";
 import { readGadgetVersion } from "./version-read.js";
 import { DeviceSettingsSession, SETTINGS, brightnessMin, settingValue, statusRows } from "./device-settings.js";
 import {
-  AZURE_DEFAULT_REGION, AZURE_VOICES, FISH_DEFAULT_MODEL, RELAY_DEFAULT_MODEL,
+  AZURE_DEFAULT_REGION, AZURE_REGIONS, AZURE_VOICES,
+  EDGE_DEFAULT_VOICE, EDGE_VOICES,
+  FISH_DEFAULT_MODEL, FISH_MODELS,
+  MINIMAX_DEFAULT_MODEL, MINIMAX_VOICES,
+  RELAY_DEFAULT_MODEL,
   TTS_DEFAULT_TONE, TTS_PITCH_DEFAULT, TTS_SPEED_DEFAULT,
-  VoiceConfigSession, buildVoiceCommands, formatTtsPitch, formatTtsSpeed, isTtsKeyMissing,
+  VoiceConfigSession, buildVoiceCommands, detectUiTtsMode,
+  formatTtsPitch, formatTtsSpeed, isTtsKeyMissing,
 } from "./voice-config.js";
 import {
   LocalizedError, hasString, initLanguage, language, message, render, renderRich, setLanguage, t, translatePage,
@@ -1092,6 +1097,26 @@ for (const key of SETTING_KEYS) field(key).addEventListener("input", renderSetti
 
 // ---- Step 3: Cantonese Voice Wizard & shared-MacBook key clearing ----------
 let lastVoiceStatus = null;
+const ensureSelectOption = (selectEl, value) => {
+  if (!selectEl || !value) return;
+  const hasOption = Array.from(selectEl.options ?? []).some((opt) => opt.value === value);
+  if (!hasOption) selectEl.add?.(new Option(value, value));
+  selectEl.value = value;
+};
+const setPresetOrCustom = (selectEl, customEl, value, presets, fallback) => {
+  if (!selectEl || !customEl) return;
+  if (!value || presets.includes(value)) {
+    selectEl.value = value || fallback;
+    customEl.value = "";
+  } else {
+    selectEl.value = "__custom__";
+    customEl.value = value;
+  }
+};
+const readPresetOrCustom = (selectEl, customEl, fallback) => {
+  const selected = selectEl?.value ?? fallback;
+  return selected === "__custom__" ? (customEl?.value ?? "") : selected;
+};
 const renderVoiceSummary = () => {
   const box = $("voice-current");
   const textEl = $("voice-summary-text");
@@ -1102,14 +1127,25 @@ const renderVoiceSummary = () => {
   }
   box.hidden = false;
   const s = lastVoiceStatus;
+  const uiMode = detectUiTtsMode(s);
   const langLabel = t(s.ui_lang === "zh_hk" ? "voice.uiLangZhHk" : "voice.uiLangEn");
   const sttLabel = t(s.stt === "gemini" ? "voice.sttGemini" : "voice.sttMuse");
-  const ttsKeyMap = { fish: "voice.ttsFish", azure: "voice.ttsAzure", relay: "voice.ttsRelay", off: "voice.ttsOff" };
-  const ttsLabel = t(ttsKeyMap[s.tts] ?? "voice.ttsOff");
+  const ttsKeyMap = {
+    minimax: "voice.ttsMinimax",
+    edge_cf: "voice.ttsEdgeCf",
+    fish: "voice.ttsFish",
+    azure: "voice.ttsAzure",
+    relay: "voice.ttsRelay",
+    off: "voice.ttsOff",
+  };
+  const ttsLabel = t(ttsKeyMap[uiMode] ?? "voice.ttsOff");
   let style = "";
   if (s.tts !== "off") {
     style += ` · ${t("voice.summarySpeed", { speed: formatTtsSpeed(s.tts_speed) })}`;
-    if (s.tts === "fish") {
+    if (s.tts === "minimax") {
+      style += ` · ${t("voice.summaryTone", { tone: t(`voice.tone.${s.tts_tone ?? TTS_DEFAULT_TONE}`) })}`;
+      style += ` · ${t("voice.summaryPitch", { pitch: formatTtsPitch(s.tts_pitch) })}`;
+    } else if (s.tts === "fish") {
       style += ` · ${t("voice.summaryTone", { tone: t(`voice.tone.${s.tts_tone ?? TTS_DEFAULT_TONE}`) })}`;
     } else if (s.tts === "azure") {
       style += ` · ${t("voice.summaryPitch", { pitch: formatTtsPitch(s.tts_pitch) })}`;
@@ -1128,17 +1164,42 @@ const renderVoiceFields = () => {
   const sttEl = $("voice-stt");
   const ttsEl = $("voice-tts");
   if (!sttEl || !ttsEl) return;
+  const mode = ttsEl.value;
   if ($("voice-stt-gemini-fields")) $("voice-stt-gemini-fields").hidden = sttEl.value !== "gemini";
-  if ($("voice-tts-key-row")) $("voice-tts-key-row").hidden = ttsEl.value === "off";
-  if ($("voice-tts-fish-fields")) $("voice-tts-fish-fields").hidden = ttsEl.value !== "fish";
-  if ($("voice-tts-azure-fields")) $("voice-tts-azure-fields").hidden = ttsEl.value !== "azure";
-  if ($("voice-tts-relay-fields")) $("voice-tts-relay-fields").hidden = ttsEl.value !== "relay";
-  if ($("voice-tts-speed-row")) $("voice-tts-speed-row").hidden = ttsEl.value === "off";
+  if ($("voice-tts-key-row")) $("voice-tts-key-row").hidden = mode === "off";
+  const keyNote = $("voice-tts-key-note");
+  if (keyNote) {
+    const keyNoteI18n =
+      mode === "minimax"
+        ? "voice.ttsKeyNoteMinimax"
+        : mode === "edge_cf" || mode === "relay"
+          ? "voice.ttsKeyNoteOptional"
+          : "voice.ttsKeyNote";
+    keyNote.dataset.i18n = keyNoteI18n;
+    keyNote.textContent = t(keyNoteI18n);
+  }
+  if ($("voice-tts-minimax-fields")) $("voice-tts-minimax-fields").hidden = mode !== "minimax";
+  if ($("voice-tts-edge-fields")) $("voice-tts-edge-fields").hidden = mode !== "edge_cf";
+  if ($("voice-tts-fish-fields")) $("voice-tts-fish-fields").hidden = mode !== "fish";
+  if ($("voice-tts-azure-fields")) $("voice-tts-azure-fields").hidden = mode !== "azure";
+  if ($("voice-tts-relay-fields")) $("voice-tts-relay-fields").hidden = mode !== "relay";
+  if ($("voice-tts-speed-row")) $("voice-tts-speed-row").hidden = mode === "off";
+  if ($("voice-tts-tone-row")) $("voice-tts-tone-row").hidden = mode !== "minimax" && mode !== "fish";
+  if ($("voice-tts-pitch-row")) $("voice-tts-pitch-row").hidden = mode !== "minimax" && mode !== "azure";
   if ($("voice-tts-speed-out") && $("voice-tts-speed")) {
     $("voice-tts-speed-out").textContent = formatTtsSpeed(Number($("voice-tts-speed").value));
   }
   if ($("voice-tts-pitch-out") && $("voice-tts-pitch")) {
     $("voice-tts-pitch-out").textContent = formatTtsPitch(Number($("voice-tts-pitch").value));
+  }
+  if ($("voice-minimax-voice-custom-row") && $("voice-minimax-voice")) {
+    $("voice-minimax-voice-custom-row").hidden = $("voice-minimax-voice").value !== "__custom__";
+  }
+  if ($("voice-fish-model-custom-row") && $("voice-fish-model")) {
+    $("voice-fish-model-custom-row").hidden = $("voice-fish-model").value !== "__custom__";
+  }
+  if ($("voice-azure-region-custom-row") && $("voice-azure-region")) {
+    $("voice-azure-region-custom-row").hidden = $("voice-azure-region").value !== "__custom__";
   }
   if ($("voice-tts-azure-custom-row") && $("voice-tts-azure-preset")) {
     $("voice-tts-azure-custom-row").hidden = $("voice-tts-azure-preset").value !== "__custom__";
@@ -1163,30 +1224,29 @@ const applyVoiceStatusToForm = (status) => {
   lastVoiceStatus = status;
   if ($("voice-ui-lang")) $("voice-ui-lang").value = status.ui_lang;
   if ($("voice-stt")) $("voice-stt").value = status.stt;
-  const modelEl = $("voice-stt-model");
-  if (modelEl && status.stt_model) {
-    const hasOption = Array.from(modelEl.options ?? []).some((opt) => opt.value === status.stt_model);
-    if (!hasOption) modelEl.add?.(new Option(status.stt_model, status.stt_model));
-    modelEl.value = status.stt_model;
-  }
+  if (status.stt_model) ensureSelectOption($("voice-stt-model"), status.stt_model);
   if ($("voice-hint")) $("voice-hint").checked = Boolean(status.hint);
-  if ($("voice-tts")) $("voice-tts").value = status.tts;
-  if (status.tts === "fish") {
-    if ($("voice-tts-fish-model")) $("voice-tts-fish-model").value = status.tts_model || FISH_DEFAULT_MODEL;
+  const uiMode = detectUiTtsMode(status);
+  if ($("voice-tts")) $("voice-tts").value = uiMode;
+  if (status.tts === "minimax") {
+    ensureSelectOption($("voice-minimax-model"), status.tts_model || MINIMAX_DEFAULT_MODEL);
+    setPresetOrCustom($("voice-minimax-voice"), $("voice-minimax-voice-custom"), status.tts_voice, MINIMAX_VOICES, MINIMAX_VOICES[0]);
+  } else if (uiMode === "edge_cf") {
+    ensureSelectOption($("voice-edge-voice"), status.tts_voice || EDGE_DEFAULT_VOICE);
+    if ($("voice-edge-url")) $("voice-edge-url").value = status.tts_url || "";
+  } else if (status.tts === "fish") {
+    setPresetOrCustom($("voice-fish-model"), $("voice-fish-model-custom"), status.tts_model, FISH_MODELS, FISH_DEFAULT_MODEL);
     if ($("voice-tts-fish-voice")) $("voice-tts-fish-voice").value = status.tts_voice || "";
   } else if (status.tts === "azure") {
-    if ($("voice-tts-region")) $("voice-tts-region").value = status.tts_region || AZURE_DEFAULT_REGION;
-    const presetIds = AZURE_VOICES.map((v) => v.id);
-    if ($("voice-tts-azure-preset") && $("voice-tts-azure-custom")) {
-      if (!status.tts_voice || presetIds.includes(status.tts_voice)) {
-        $("voice-tts-azure-preset").value = status.tts_voice || presetIds[0];
-        $("voice-tts-azure-custom").value = "";
-      } else {
-        $("voice-tts-azure-preset").value = "__custom__";
-        $("voice-tts-azure-custom").value = status.tts_voice;
-      }
-    }
-  } else if (status.tts === "relay") {
+    setPresetOrCustom($("voice-azure-region"), $("voice-azure-region-custom"), status.tts_region, AZURE_REGIONS, AZURE_DEFAULT_REGION);
+    setPresetOrCustom(
+      $("voice-tts-azure-preset"),
+      $("voice-tts-azure-custom"),
+      status.tts_voice,
+      AZURE_VOICES.map((v) => v.id),
+      AZURE_VOICES[0].id,
+    );
+  } else if (uiMode === "relay") {
     if ($("voice-tts-url")) $("voice-tts-url").value = status.tts_url || "";
     if ($("voice-tts-relay-model")) $("voice-tts-relay-model").value = status.tts_model || RELAY_DEFAULT_MODEL;
     if ($("voice-tts-relay-voice")) $("voice-tts-relay-voice").value = status.tts_voice || "";
@@ -1197,7 +1257,7 @@ const applyVoiceStatusToForm = (status) => {
   renderVoiceFields();
 };
 const readVoiceForm = () => {
-  const tts = $("voice-tts")?.value ?? "fish";
+  const tts = $("voice-tts")?.value ?? "minimax";
   const form = {
     uiLang: $("voice-ui-lang")?.value ?? "zh_hk",
     stt: $("voice-stt")?.value ?? "muse",
@@ -1211,14 +1271,21 @@ const readVoiceForm = () => {
   form.ttsKey = $("voice-tts-key")?.value ?? "";
   form.clearTtsKey = Boolean($("voice-tts-key-clear")?.checked);
   form.ttsSpeed = Number($("voice-tts-speed")?.value ?? TTS_SPEED_DEFAULT);
-  if (tts === "fish") {
-    form.ttsModel = $("voice-tts-fish-model")?.value?.trim() || FISH_DEFAULT_MODEL;
+  if (tts === "minimax") {
+    form.ttsModel = $("voice-minimax-model")?.value?.trim() || MINIMAX_DEFAULT_MODEL;
+    form.ttsVoice = readPresetOrCustom($("voice-minimax-voice"), $("voice-minimax-voice-custom"), MINIMAX_VOICES[0]);
+    form.ttsTone = $("voice-tts-tone")?.value ?? TTS_DEFAULT_TONE;
+    form.ttsPitch = Number($("voice-tts-pitch")?.value ?? TTS_PITCH_DEFAULT);
+  } else if (tts === "edge_cf") {
+    form.ttsVoice = $("voice-edge-voice")?.value ?? EDGE_DEFAULT_VOICE;
+    form.ttsUrl = $("voice-edge-url")?.value ?? "";
+  } else if (tts === "fish") {
+    form.ttsModel = readPresetOrCustom($("voice-fish-model"), $("voice-fish-model-custom"), FISH_DEFAULT_MODEL);
     form.ttsVoice = $("voice-tts-fish-voice")?.value ?? "";
     form.ttsTone = $("voice-tts-tone")?.value ?? TTS_DEFAULT_TONE;
   } else if (tts === "azure") {
-    const preset = $("voice-tts-azure-preset")?.value ?? AZURE_VOICES[0].id;
-    form.ttsRegion = $("voice-tts-region")?.value ?? AZURE_DEFAULT_REGION;
-    form.ttsVoice = preset === "__custom__" ? ($("voice-tts-azure-custom")?.value ?? "") : preset;
+    form.ttsRegion = readPresetOrCustom($("voice-azure-region"), $("voice-azure-region-custom"), AZURE_DEFAULT_REGION);
+    form.ttsVoice = readPresetOrCustom($("voice-tts-azure-preset"), $("voice-tts-azure-custom"), AZURE_VOICES[0].id);
     form.ttsPitch = Number($("voice-tts-pitch")?.value ?? TTS_PITCH_DEFAULT);
   } else if (tts === "relay") {
     form.ttsModel = $("voice-tts-relay-model")?.value?.trim() || RELAY_DEFAULT_MODEL;
@@ -1267,7 +1334,11 @@ const runVoiceTask = async (fn, startMsg) => {
     }
   }
 };
-for (const id of ["voice-stt", "voice-tts", "voice-tts-azure-preset", "voice-stt-key-clear", "voice-tts-key-clear", "voice-tts-tone"]) {
+for (const id of [
+  "voice-stt", "voice-tts", "voice-minimax-voice", "voice-fish-model",
+  "voice-azure-region", "voice-tts-azure-preset",
+  "voice-stt-key-clear", "voice-tts-key-clear", "voice-tts-tone",
+]) {
   $(id)?.addEventListener("change", renderVoiceFields);
 }
 for (const id of ["voice-tts-speed", "voice-tts-pitch"]) {

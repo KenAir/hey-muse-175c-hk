@@ -1,0 +1,498 @@
+// Hey Muse 1.75C HK — Zero-credit-card Cloudflare Worker Cantonese TTS Relay.
+// Supports both Microsoft Edge Neural TTS (free) and MiniMax t2a_v2 streaming
+// (speech-2.8-turbo / speech-2.6-turbo / speech-02-turbo) via OpenAI-compatible
+// POST /v1/audio/speech (MP3 streaming).
+
+import {
+  CHROMIUM_MAJOR_VERSION,
+  EDGE_WSS_BASE,
+  SEC_MS_GEC_VERSION,
+  generateSecMsGecV2,
+  randomHex,
+} from "./edge_drm.js";
+
+const DEFAULT_EDGE_VOICE = "zh-HK-HiuMaanNeural";
+const DEFAULT_EDGE_PITCH = "+0Hz";
+const DEFAULT_MINIMAX_MODEL = "speech-2.8-turbo";
+const DEFAULT_MINIMAX_VOICE = "Cantonese_CuteGirl";
+const MINIMAX_IO_URL = "https://api.minimax.io/v1/t2a_v2";
+const MINIMAX_CN_URL = "https://api.minimaxi.com/v1/t2a_v2";
+const MAX_TEXT_CHARS = 1200;
+
+const EDGE_VOICE_ALIASES = {
+  "": DEFAULT_EDGE_VOICE,
+  alloy: DEFAULT_EDGE_VOICE,
+  hiumaan: "zh-HK-HiuMaanNeural",
+  female: "zh-HK-HiuMaanNeural",
+  hiugaai: "zh-HK-HiuGaaiNeural",
+  lively: "zh-HK-HiuGaaiNeural",
+  cute: "zh-HK-HiuGaaiNeural",
+  wanlung: "zh-HK-WanLungNeural",
+  male: "zh-HK-WanLungNeural",
+};
+
+const MINIMAX_VOICE_ALIASES = {
+  "": DEFAULT_MINIMAX_VOICE,
+  alloy: DEFAULT_MINIMAX_VOICE,
+  cutegirl: "Cantonese_CuteGirl",
+  cute: "Cantonese_CuteGirl",
+  gentle: "Cantonese_GentleLady",
+  gentlelady: "Cantonese_GentleLady",
+  kind: "Cantonese_KindWoman",
+  kindwoman: "Cantonese_KindWoman",
+  hostf: "Cantonese_ProfessionalHost（F）",
+  hostm: "Cantonese_ProfessionalHost（M）",
+  playful: "Cantonese_PlayfulMan",
+  playfulman: "Cantonese_PlayfulMan",
+};
+
+const ALLOWED_EMOTIONS = new Set([
+  "happy",
+  "sad",
+  "angry",
+  "fearful",
+  "disgusted",
+  "surprised",
+  "calm",
+  "fluent",
+  "neutral",
+]);
+
+export function resolveEdgeVoice(raw, fallback = DEFAULT_EDGE_VOICE) {
+  if (typeof raw !== "string") return fallback;
+  const v = raw.trim();
+  const mapped = EDGE_VOICE_ALIASES[v.toLowerCase()];
+  if (mapped) return mapped;
+  return /^[A-Za-z0-9_-]{3,64}$/.test(v) ? v : fallback;
+}
+
+export function resolveMinimaxVoice(raw, fallback = DEFAULT_MINIMAX_VOICE) {
+  if (typeof raw !== "string") return fallback;
+  const v = raw.trim();
+  const mapped = MINIMAX_VOICE_ALIASES[v.toLowerCase()];
+  if (mapped) return mapped;
+  if (v && v.length <= 96 && !/[\r\n]/.test(v)) return v;
+  return fallback;
+}
+
+export function clampSpeed(raw) {
+  const n = Number(raw);
+  if (!Number.isFinite(n)) return 1.0;
+  return Math.max(0.5, Math.min(2.0, n));
+}
+
+export function speedToRate(raw) {
+  const pct = Math.round((clampSpeed(raw) - 1.0) * 100);
+  return `${pct >= 0 ? "+" : ""}${pct}%`;
+}
+
+export function resolvePitch(raw, fallback = DEFAULT_EDGE_PITCH) {
+  if (typeof raw === "string" && /^[+-]\d{1,2}Hz$/.test(raw.trim())) {
+    return raw.trim();
+  }
+  return fallback;
+}
+
+export function isMinimaxModel(model) {
+  const m = String(model || "").trim().toLowerCase();
+  return m.startsWith("speech-") || m.startsWith("minimax");
+}
+
+export function parseMinimaxModel(rawModel, forceCn = false, fallback = DEFAULT_MINIMAX_MODEL) {
+  let model = String(rawModel || "").trim();
+  let cn = Boolean(forceCn);
+  if (model.toLowerCase().endsWith("@cn")) {
+    cn = true;
+    model = model.slice(0, -3).trim();
+  } else if (model.toLowerCase().endsWith("@io")) {
+    cn = false;
+    model = model.slice(0, -3).trim();
+  }
+  if (!model || ["minimax", "minimax-cn", "tts-1"].includes(model.toLowerCase())) {
+    model = fallback;
+  }
+  return { model, endpoint: cn ? MINIMAX_CN_URL : MINIMAX_IO_URL };
+}
+
+export function escapeXml(s) {
+  return String(s)
+    .replaceAll("&", "&amp;")
+    .replaceAll("<", "&lt;")
+    .replaceAll(">", "&gt;")
+    .replaceAll('"', "&quot;")
+    .replaceAll("'", "&apos;");
+}
+
+export function hexToBytes(hex) {
+  const clean = hex.trim();
+  if (!clean || clean.length % 2 !== 0) return new Uint8Array(0);
+  const out = new Uint8Array(clean.length / 2);
+  for (let i = 0; i < out.length; i++) {
+    out[i] = parseInt(clean.slice(i * 2, i * 2 + 2), 16);
+  }
+  return out;
+}
+
+export function extractEdgeAudioPayload(buf) {
+  const bytes = buf instanceof Uint8Array ? buf : new Uint8Array(buf);
+  if (bytes.byteLength < 2) return null;
+  const headerLen = (bytes[0] << 8) | bytes[1];
+  if (2 + headerLen > bytes.byteLength) return null;
+  const headerText = new TextDecoder().decode(bytes.subarray(2, 2 + headerLen));
+  if (!/(?:^|\r\n)Path:audio(?:\r\n|$)/.test(headerText)) return null;
+  return bytes.subarray(2 + headerLen);
+}
+
+function jsonResp(obj, status = 200) {
+  return new Response(JSON.stringify(obj), {
+    status,
+    headers: { "Content-Type": "application/json; charset=utf-8", "Cache-Control": "no-store" },
+  });
+}
+
+function extractBearer(request) {
+  const auth = (request.headers.get("Authorization") || "").trim();
+  if (auth.toLowerCase().startsWith("bearer ")) return auth.slice(7).trim();
+  return "";
+}
+
+function timingSafeEqualStr(a, b) {
+  const enc = new TextEncoder();
+  const ba = enc.encode(a);
+  const bb = enc.encode(b);
+  if (ba.length !== bb.length) return false;
+  let diff = 0;
+  for (let i = 0; i < ba.length; i++) diff |= ba[i] ^ bb[i];
+  return diff === 0;
+}
+
+export function createMinimaxSseToMp3Stream(upstreamBody) {
+  const decoder = new TextDecoder();
+  let buffer = "";
+  let gotStreamChunk = false;
+
+  return new ReadableStream({
+    async start(controller) {
+      const reader = upstreamBody.getReader();
+      try {
+        while (true) {
+          const { value, done } = await reader.read();
+          if (done) break;
+          buffer += decoder.decode(value, { stream: true });
+          let nl;
+          while ((nl = buffer.indexOf("\n")) !== -1) {
+            const line = buffer.slice(0, nl).trim();
+            buffer = buffer.slice(nl + 1);
+            if (!line.startsWith("data:")) continue;
+            const dataStr = line.slice(5).trim();
+            if (!dataStr || dataStr === "[DONE]") continue;
+            const evt = JSON.parse(dataStr);
+            const code = evt?.base_resp?.status_code;
+            if (code !== undefined && code !== null && code !== 0) {
+              throw new Error(`minimax error ${code}: ${evt?.base_resp?.status_msg || "unknown"}`);
+            }
+            const hexAudio = evt?.data?.audio;
+            const status = evt?.data?.status;
+            if (!hexAudio) continue;
+            if (status === 1) {
+              gotStreamChunk = true;
+              const chunk = hexToBytes(hexAudio);
+              if (chunk.byteLength > 0) controller.enqueue(chunk);
+            } else if (!gotStreamChunk) {
+              const chunk = hexToBytes(hexAudio);
+              if (chunk.byteLength > 0) controller.enqueue(chunk);
+            }
+          }
+        }
+        controller.close();
+      } catch (err) {
+        controller.error(err);
+      } finally {
+        reader.releaseLock();
+      }
+    },
+  });
+}
+
+async function handleMinimax(request, payload, text, env, forceCn = false) {
+  const serverKey = String(env?.MINIMAX_API_KEY || "").trim();
+  const relayKey = String(env?.RELAY_API_KEY || "").trim();
+  const bearer = extractBearer(request);
+  let key = "";
+  if (serverKey) {
+    if (relayKey && !timingSafeEqualStr(bearer, relayKey)) {
+      return jsonResp({ error: "unauthorized" }, 401);
+    }
+    key = serverKey;
+  } else {
+    key = bearer;
+  }
+  if (!key) {
+    return jsonResp(
+      { error: "missing MiniMax API key in Authorization header or MINIMAX_API_KEY secret" },
+      401
+    );
+  }
+
+  const { model, endpoint } = parseMinimaxModel(
+    payload.model,
+    forceCn || env?.MINIMAX_CN === "1",
+    env?.DEFAULT_MINIMAX_MODEL || DEFAULT_MINIMAX_MODEL
+  );
+  const voice = resolveMinimaxVoice(
+    payload.voice,
+    env?.DEFAULT_MINIMAX_VOICE || DEFAULT_MINIMAX_VOICE
+  );
+  const speed = clampSpeed(payload.speed ?? 1.0);
+
+  const voiceSetting = { voice_id: voice, speed, vol: 1.0, pitch: 0 };
+  if (typeof payload.emotion === "string" && ALLOWED_EMOTIONS.has(payload.emotion.trim())) {
+    voiceSetting.emotion = payload.emotion.trim();
+  }
+
+  const mmBody = {
+    model,
+    text,
+    stream: true,
+    stream_options: { exclude_aggregated_audio: true },
+    language_boost: "Chinese,Yue",
+    voice_setting: voiceSetting,
+    audio_setting: {
+      sample_rate: 32000,
+      bitrate: 64000,
+      format: "mp3",
+      channel: 1,
+    },
+    output_format: "hex",
+  };
+
+  const upstream = await fetch(endpoint, {
+    method: "POST",
+    headers: {
+      Authorization: `Bearer ${key}`,
+      "Content-Type": "application/json",
+    },
+    body: JSON.stringify(mmBody),
+  });
+
+  if (!upstream.ok) {
+    return jsonResp({ error: `minimax http ${upstream.status}` }, 502);
+  }
+
+  const ct = (upstream.headers.get("Content-Type") || "").toLowerCase();
+  if (ct.includes("text/event-stream") && upstream.body) {
+    const mp3Stream = createMinimaxSseToMp3Stream(upstream.body);
+    return new Response(mp3Stream, {
+      status: 200,
+      headers: {
+        "Content-Type": "audio/mpeg",
+        "Cache-Control": "no-store",
+      },
+    });
+  }
+
+  // Non-streaming JSON fallback
+  const obj = await upstream.json();
+  const code = obj?.base_resp?.status_code;
+  if (code !== undefined && code !== null && code !== 0) {
+    return jsonResp(
+      { error: `minimax error ${code}: ${obj?.base_resp?.status_msg || "unknown"}` },
+      502
+    );
+  }
+  const hexAudio = obj?.data?.audio;
+  if (!hexAudio) return jsonResp({ error: "empty minimax audio" }, 502);
+  return new Response(hexToBytes(hexAudio), {
+    status: 200,
+    headers: {
+      "Content-Type": "audio/mpeg",
+      "Cache-Control": "no-store",
+    },
+  });
+}
+
+async function handleEdge(request, payload, text, env) {
+  const relayKey = String(env?.RELAY_API_KEY || "").trim();
+  if (relayKey) {
+    const token = extractBearer(request);
+    if (!timingSafeEqualStr(token, relayKey)) {
+      return jsonResp({ error: "unauthorized" }, 401);
+    }
+  }
+
+  const voice = resolveEdgeVoice(payload.voice, env?.DEFAULT_EDGE_VOICE || DEFAULT_EDGE_VOICE);
+  const rate = speedToRate(payload.speed ?? 1.0);
+  const pitch = resolvePitch(payload.pitch, env?.DEFAULT_EDGE_PITCH || DEFAULT_EDGE_PITCH);
+
+  const connId = randomHex(16);
+  const secMsGec = generateSecMsGecV2();
+  const wsUrl =
+    `${EDGE_WSS_BASE}&ConnectionId=${connId}` +
+    `&Sec-MS-GEC=${secMsGec}&Sec-MS-GEC-Version=${SEC_MS_GEC_VERSION}`;
+
+  const wsResp = await fetch(wsUrl, {
+    headers: {
+      Upgrade: "websocket",
+      Pragma: "no-cache",
+      "Cache-Control": "no-cache",
+      Origin: "chrome-extension://jdiccldimpdaibmpdkjnbmckianbfold",
+      "User-Agent":
+        `Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 ` +
+        `(KHTML, like Gecko) Chrome/${CHROMIUM_MAJOR_VERSION}.0.0.0 Safari/537.36 ` +
+        `Edg/${CHROMIUM_MAJOR_VERSION}.0.0.0`,
+      "Accept-Language": "en-US,en;q=0.9",
+      Cookie: `muid=${randomHex(16)};`,
+    },
+  });
+
+  const ws = wsResp.webSocket;
+  if (!ws) {
+    return jsonResp(
+      { error: `edge websocket upgrade failed (status ${wsResp.status})` },
+      502
+    );
+  }
+  ws.accept();
+
+  const dateStr = new Date().toUTCString().replace("GMT", "GMT+0000 (Coordinated Universal Time)");
+  const configMsg =
+    `X-Timestamp:${dateStr}\r\n` +
+    `Content-Type:application/json; charset=utf-8\r\n` +
+    `Path:speech.config\r\n\r\n` +
+    `{"context":{"synthesis":{"audio":{"metadataoptions":{"sentenceBoundaryEnabled":"false","wordBoundaryEnabled":"false"},"outputFormat":"audio-24khz-48kbitrate-mono-mp3"}}}}\r\n`;
+
+  const ssml =
+    `<speak version='1.0' xmlns='http://www.w3.org/2001/10/synthesis' xml:lang='zh-HK'>` +
+    `<voice name='${escapeXml(voice)}'>` +
+    `<prosody pitch='${escapeXml(pitch)}' rate='${escapeXml(rate)}' volume='+0%'>` +
+    `${escapeXml(text)}` +
+    `</prosody></voice></speak>`;
+
+  const ssmlMsg =
+    `X-RequestId:${connId}\r\n` +
+    `Content-Type:application/ssml+xml\r\n` +
+    `X-Timestamp:${dateStr}Z\r\n` +
+    `Path:ssml\r\n\r\n` +
+    ssml;
+
+  const stream = new ReadableStream({
+    start(controller) {
+      let closed = false;
+      const finish = (err) => {
+        if (closed) return;
+        closed = true;
+        try {
+          ws.close();
+        } catch {}
+        if (err) controller.error(err);
+        else controller.close();
+      };
+
+      const timer = setTimeout(() => finish(new Error("edge tts timeout")), 25000);
+
+      ws.addEventListener("message", (event) => {
+        if (closed) return;
+        if (typeof event.data === "string") {
+          if (event.data.includes("Path:turn.end")) {
+            clearTimeout(timer);
+            finish(null);
+          }
+          return;
+        }
+        const audio = extractEdgeAudioPayload(event.data);
+        if (audio && audio.byteLength > 0) {
+          controller.enqueue(new Uint8Array(audio));
+        }
+      });
+
+      ws.addEventListener("close", () => {
+        clearTimeout(timer);
+        finish(null);
+      });
+
+      ws.addEventListener("error", () => {
+        clearTimeout(timer);
+        finish(new Error("edge websocket error"));
+      });
+
+      ws.send(configMsg);
+      ws.send(ssmlMsg);
+    },
+    cancel() {
+      try {
+        ws.close();
+      } catch {}
+    },
+  });
+
+  return new Response(stream, {
+    status: 200,
+    headers: {
+      "Content-Type": "audio/mpeg",
+      "Cache-Control": "no-store",
+    },
+  });
+}
+
+export default {
+  async fetch(request, env) {
+    const url = new URL(request.url);
+    const path = url.pathname;
+
+    if (request.method === "GET" && (path === "/" || path === "/health")) {
+      return jsonResp({
+        ok: true,
+        service: "hey-muse-hk-tts-worker",
+        backends: ["edge", "minimax"],
+        edge_voices: [
+          "zh-HK-HiuMaanNeural",
+          "zh-HK-HiuGaaiNeural",
+          "zh-HK-WanLungNeural",
+        ],
+        minimax_voices: [
+          "Cantonese_CuteGirl",
+          "Cantonese_GentleLady",
+          "Cantonese_KindWoman",
+          "Cantonese_ProfessionalHost（F）",
+          "Cantonese_PlayfulMan",
+          "Cantonese_ProfessionalHost（M）",
+        ],
+      });
+    }
+
+    if (request.method !== "POST") {
+      return jsonResp({ error: "method not allowed" }, 405);
+    }
+
+    const routes = {
+      "/v1/audio/speech": "auto",
+      "/edge/v1/audio/speech": "edge",
+      "/minimax/v1/audio/speech": "minimax",
+      "/minimax-cn/v1/audio/speech": "minimax-cn",
+    };
+    const forced = routes[path];
+    if (!forced) {
+      return jsonResp({ error: "not found" }, 404);
+    }
+
+    let payload;
+    try {
+      payload = await request.json();
+    } catch {
+      return jsonResp({ error: "invalid json" }, 400);
+    }
+    if (!payload || typeof payload !== "object") {
+      return jsonResp({ error: "json body must be an object" }, 400);
+    }
+    if (typeof payload.input !== "string" || !payload.input.trim()) {
+      return jsonResp({ error: "missing input text" }, 400);
+    }
+    const text = payload.input.trim().slice(0, MAX_TEXT_CHARS);
+
+    if (forced === "minimax") return handleMinimax(request, payload, text, env, false);
+    if (forced === "minimax-cn") return handleMinimax(request, payload, text, env, true);
+    if (forced === "edge") return handleEdge(request, payload, text, env);
+    if (isMinimaxModel(payload.model)) return handleMinimax(request, payload, text, env, false);
+    return handleEdge(request, payload, text, env);
+  },
+};

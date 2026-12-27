@@ -19,18 +19,42 @@
 import { redactText } from "./flasher-core.js";
 import { LocalizedError } from "./i18n.js";
 
-export const HK_KEY_MAX = 128;
+export const HK_KEY_MAX = 512;
 export const HK_MODEL_MAX = 48;
 export const HK_VOICE_MAX = 96;
 export const HK_REGION_MAX = 24;
 export const HK_URL_MAX = 192;
 
 export const STT_MODES = Object.freeze(["muse", "gemini"]);
-export const TTS_MODES = Object.freeze(["fish", "azure", "relay", "off"]);
+export const TTS_MODES = Object.freeze(["minimax", "fish", "azure", "relay", "off"]);
+export const UI_TTS_MODES = Object.freeze(["minimax", "edge_cf", "azure", "fish", "relay", "off"]);
 export const UI_LANGS = Object.freeze(["zh_hk", "en"]);
 export const STT_MODELS = Object.freeze(["gemini-2.5-flash-lite", "gemini-2.5-flash"]);
+export const MINIMAX_MODELS = Object.freeze([
+  "speech-2.8-turbo",
+  "speech-2.6-turbo",
+  "speech-02-turbo",
+  "speech-2.8-hd",
+]);
+export const MINIMAX_DEFAULT_MODEL = "speech-2.8-turbo";
+export const MINIMAX_VOICES = Object.freeze([
+  "Cantonese_CuteGirl",
+  "Cantonese_GentleLady",
+  "Cantonese_KindWoman",
+  "Cantonese_PlayfulMan",
+  "Cantonese_ProfessionalHost（F）",
+  "Cantonese_ProfessionalHost（M）",
+]);
+export const EDGE_VOICES = Object.freeze([
+  "zh-HK-HiuGaaiNeural",
+  "zh-HK-HiuMaanNeural",
+  "zh-HK-WanLungNeural",
+]);
+export const EDGE_DEFAULT_VOICE = "zh-HK-HiuGaaiNeural";
+export const FISH_MODELS = Object.freeze(["s3-pro-free", "s3-pro", "s2-pro", "s1"]);
 export const FISH_DEFAULT_MODEL = "s3-pro";
 export const RELAY_DEFAULT_MODEL = "tts-1";
+export const AZURE_REGIONS = Object.freeze(["eastasia", "southeastasia", "eastus", "japaneast"]);
 export const AZURE_DEFAULT_REGION = "eastasia";
 export const TTS_SPEED_MIN = 70;
 export const TTS_SPEED_MAX = 140;
@@ -57,11 +81,18 @@ const MAX_LINE = 65536;
 
 export const maskLogLine = (line) => redactText(line);
 
+const UTF8_ENCODER = new TextEncoder();
+
+// Mirrors hk_voice_token_safe() in hk_voice_config.c: UTF-8 byte length <= maxLen,
+// rejecting ASCII control chars (< 0x20 or 0x7F) while permitting UTF-8 voice IDs
+// such as Cantonese_ProfessionalHost（F）.
 export function validateTokenSafe(value, maxLen) {
-  if (typeof value !== "string" || value.length > maxLen) return false;
-  for (let i = 0; i < value.length; i++) {
-    const code = value.charCodeAt(i);
-    if (code < 0x20 || code >= 0x7f) return false;
+  if (typeof value !== "string") return false;
+  const bytes = UTF8_ENCODER.encode(value);
+  if (bytes.length > maxLen) return false;
+  for (let i = 0; i < bytes.length; i++) {
+    const b = bytes[i];
+    if (b < 0x20 || b === 0x7f) return false;
   }
   return true;
 }
@@ -112,8 +143,21 @@ export function formatTtsPitch(pitch) {
   return n > 0 ? `+${n}%` : `${n}%`;
 }
 
+export function detectUiTtsMode(status) {
+  if (!status || !status.tts) return "off";
+  if (
+    status.tts === "relay" &&
+    (EDGE_VOICES.includes(status.tts_voice) || /workers\.dev/i.test(status.tts_url || ""))
+  ) {
+    return "edge_cf";
+  }
+  return status.tts;
+}
+
+const KEY_REQUIRED_TTS_MODES = new Set(["minimax", "fish", "azure"]);
+
 export const isTtsKeyMissing = (status) =>
-  Boolean(status && status.tts && status.tts !== "off" && status.tts !== "relay" && status.tts_key_set === false);
+  Boolean(status && KEY_REQUIRED_TTS_MODES.has(status.tts) && !status.tts_key_set);
 
 function parsePort(portText) {
   if (!/^[1-9][0-9]{0,4}$/.test(portText)) return false;
@@ -237,15 +281,16 @@ export function buildVoiceCommands(form = {}) {
 
   if (!UI_LANGS.includes(uiLang)) throw new LocalizedError("voice.error.badValue");
   if (!STT_MODES.includes(stt)) throw new LocalizedError("voice.error.badValue");
-  if (!TTS_MODES.includes(tts)) throw new LocalizedError("voice.error.badValue");
+  if (!UI_TTS_MODES.includes(tts)) throw new LocalizedError("voice.error.badValue");
   if (!validateKeySafe(sttKey, HK_KEY_MAX)) throw new LocalizedError("voice.error.key");
   if (!sttModel || !validateTokenSafe(sttModel, HK_MODEL_MAX)) throw new LocalizedError("voice.error.model");
 
+  const fwTts = tts === "edge_cf" ? "relay" : tts;
   const lines = [`>ui_lang=${uiLang}`, `>voice.stt=${stt}`];
   if (form.clearSttKey) lines.push(">voice.stt_key=");
   else if (sttKey) lines.push(`>voice.stt_key=${sttKey}`);
   lines.push(`>voice.stt_model=${sttModel}`);
-  lines.push(`>voice.tts=${tts}`);
+  lines.push(`>voice.tts=${fwTts}`);
 
   // Only validate and emit TTS fields belonging to the selected provider so hidden
   // inputs cannot block saves or clobber settings saved for another provider.
@@ -253,7 +298,26 @@ export function buildVoiceCommands(form = {}) {
     const ttsKey = form.clearTtsKey ? "" : (form.ttsKey ?? "").trim();
     if (!validateKeySafe(ttsKey, HK_KEY_MAX)) throw new LocalizedError("voice.error.key");
 
-    if (tts === "fish") {
+    if (tts === "minimax") {
+      const ttsModel = (form.ttsModel === undefined ? MINIMAX_DEFAULT_MODEL : String(form.ttsModel)).trim() || MINIMAX_DEFAULT_MODEL;
+      const ttsVoice = (form.ttsVoice === undefined ? MINIMAX_VOICES[0] : String(form.ttsVoice)).trim();
+      if (!validateTokenSafe(ttsModel, HK_MODEL_MAX)) throw new LocalizedError("voice.error.model");
+      if (!validateTokenSafe(ttsVoice, HK_VOICE_MAX)) throw new LocalizedError("voice.error.voice");
+      if (form.clearTtsKey) lines.push(">voice.tts_key=");
+      else if (ttsKey) lines.push(`>voice.tts_key=${ttsKey}`);
+      lines.push(`>voice.tts_model=${ttsModel}`);
+      lines.push(`>voice.tts_voice=${ttsVoice}`);
+    } else if (tts === "edge_cf") {
+      const ttsVoice = (form.ttsVoice === undefined ? EDGE_DEFAULT_VOICE : String(form.ttsVoice)).trim() || EDGE_DEFAULT_VOICE;
+      const ttsUrl = (form.ttsUrl ?? "").trim();
+      if (!validateTokenSafe(ttsVoice, HK_VOICE_MAX)) throw new LocalizedError("voice.error.voice");
+      if (!validateRelayUrl(ttsUrl)) throw new LocalizedError("voice.error.url");
+      if (form.clearTtsKey) lines.push(">voice.tts_key=");
+      else if (ttsKey) lines.push(`>voice.tts_key=${ttsKey}`);
+      lines.push(`>voice.tts_model=${RELAY_DEFAULT_MODEL}`);
+      lines.push(`>voice.tts_voice=${ttsVoice}`);
+      lines.push(`>voice.tts_url=${ttsUrl}`);
+    } else if (tts === "fish") {
       const ttsModel = (form.ttsModel ?? "").trim();
       const ttsVoice = (form.ttsVoice ?? "").trim();
       if (!validateTokenSafe(ttsModel, HK_MODEL_MAX)) throw new LocalizedError("voice.error.model");
@@ -290,7 +354,7 @@ export function buildVoiceCommands(form = {}) {
     if (ttsSpeed === null) throw new LocalizedError("voice.error.speed");
     lines.push(`>voice.tts_speed=${ttsSpeed}`);
 
-    const emitPitch = tts === "azure" || form.ttsPitch !== undefined;
+    const emitPitch = tts === "azure" || tts === "minimax" || form.ttsPitch !== undefined;
     if (emitPitch) {
       const ttsPitchRaw = form.ttsPitch === undefined ? TTS_PITCH_DEFAULT : form.ttsPitch;
       const ttsPitch = parseBoundedInt(ttsPitchRaw, TTS_PITCH_MIN, TTS_PITCH_MAX, true);
@@ -298,7 +362,7 @@ export function buildVoiceCommands(form = {}) {
       lines.push(`>voice.tts_pitch=${ttsPitch}`);
     }
 
-    const emitTone = tts === "fish" || form.ttsTone !== undefined;
+    const emitTone = tts === "fish" || tts === "minimax" || form.ttsTone !== undefined;
     if (emitTone) {
       const ttsTone = form.ttsTone === undefined ? TTS_DEFAULT_TONE : form.ttsTone;
       if (!validateTtsTone(ttsTone)) throw new LocalizedError("voice.error.tone");
