@@ -30,7 +30,7 @@ void hk_console_format_status(const hk_voice_cfg_t *cfg, char *buf, size_t cap);
 /* Installs the callback invoked by "voice.test" (NULL marks it unavailable). */
 void hk_console_set_test_speak_cb(bool (*cb)(void));
 
-/* Overrides status output writer; NULL restores muse_console_write on device. */
+/* Overrides status output writer; NULL restores stdout VFS write on device. */
 void hk_console_set_write_cb(bool (*cb)(const void *buf, size_t n));
 
 /* Wired-USB-only command handler called from muse_ble.c run_command().

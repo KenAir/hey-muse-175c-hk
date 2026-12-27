@@ -173,6 +173,11 @@ class HkVoiceStaticContractTest(unittest.TestCase):
         self.assertIn('HK_FISH_DEFAULT_VOICE_ID    ""', presets_h)
         self.assertIn('HK_STT_DEFAULT_MODEL        "gemini-2.5-flash-lite"', presets_h)
 
+        console_c = (COMP / "hk_console.c").read_text(encoding="utf-8")
+        self.assertNotIn("muse_console_write(", console_c)
+        self.assertIn("fwrite(buf, 1, n, stdout)", console_c)
+        self.assertIn("fflush(stdout)", console_c)
+
 
 class HkVoiceConfigHostTest(unittest.TestCase):
     def test_compiled_c_config_and_console_harness(self) -> None:

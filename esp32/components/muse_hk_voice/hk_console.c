@@ -24,7 +24,6 @@
 
 #ifndef HK_HOST_TEST
 #include "esp_heap_caps.h"
-#include "muse_console.h"
 #endif
 
 static bool (*s_test_speak_cb)(void);
@@ -96,7 +95,14 @@ static bool write_console(const void *buf, size_t n)
         return s_write_cb(buf, n);
     }
 #ifndef HK_HOST_TEST
-    return muse_console_write(buf, n);
+    /* Write through stdout VFS (matching muse_input.c's @... replies):
+     * acquires the stdout lock so ESP_LOG cannot split the JSON line, and
+     * streams past the 256-byte USB Serial/JTAG single-call TX ring cap
+     * once @voice JSON exceeds 256 bytes. */
+    if (n == 0) {
+        return true;
+    }
+    return fwrite(buf, 1, n, stdout) == n && fflush(stdout) == 0;
 #else
     (void)buf;
     (void)n;

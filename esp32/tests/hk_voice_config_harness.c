@@ -387,6 +387,18 @@ static void test_console_commands_and_status(void)
     assert(strstr(s_captured, "\"stt_key_set\":false") != NULL);
     assert(strstr(s_captured, "\"tts_key_set\":false") != NULL);
 
+    /* Long URL + voice exceeds USB Serial/JTAG 256-byte single-call TX ring. */
+    char long_url[HK_URL_MAX + 1];
+    memcpy(long_url, "https://relay.example.com/", 26);
+    memset(long_url + 26, 'a', HK_URL_MAX - 26);
+    long_url[HK_URL_MAX] = '\0';
+    assert(hk_console_command("voice.tts_url", long_url, &res) && strcmp(res, "ok") == 0);
+    reset_capture();
+    assert(hk_console_command("voice.status", NULL, &res) && strcmp(res, "ok") == 0);
+    assert(s_captured_len > 400 && s_captured[s_captured_len - 1] == '\n');
+    assert(hk_console_command("voice.tts_url", "https://relay.example.com/tts", &res) &&
+           strcmp(res, "ok") == 0);
+
     /* Tiny output buffer does not overflow. */
     char tiny[12];
     memset(tiny, 'X', sizeof(tiny));
