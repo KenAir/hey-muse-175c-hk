@@ -459,6 +459,36 @@ test("VoiceConfigSession reads status, applies form with masked logs, tests voic
   assert.equal(busyPort.closed, true);
 });
 
+test("VoiceConfigSession.close() does not close an unopened or already-rolled-back port", async () => {
+  let openFailCloses = 0;
+  const openFailPort = {
+    readable: null,
+    writable: null,
+    async open() { throw new Error("port busy"); },
+    async close() { openFailCloses++; throw new Error("not open"); },
+  };
+  const s1 = new VoiceConfigSession(openFailPort, { timeout: 100 });
+  await assert.rejects(s1.connect({ openTimeoutMs: 0 }), /port busy/);
+  await s1.close();
+  assert.equal(openFailCloses, 0);
+
+  let readerFailCloses = 0;
+  const readerFailPort = {
+    readable: { getReader() { throw new Error("stream locked"); } },
+    writable: { getWriter() { return { releaseLock() {} }; } },
+    async open() {},
+    async setSignals() {},
+    async close() {
+      readerFailCloses++;
+      if (readerFailCloses > 1) throw new Error("already closed");
+    },
+  };
+  const s2 = new VoiceConfigSession(readerFailPort, { timeout: 100 });
+  await assert.rejects(s2.connect({ openTimeoutMs: 0 }), /stream locked/);
+  await s2.close();
+  assert.equal(readerFailCloses, 1);
+});
+
 test("boards.json contains exactly 1 entry: muse-waveshare-s3-175c", async () => {
   const boards = JSON.parse(await readFile(path.join(dir, "boards.json"), "utf8"));
   assert.equal(boards.length, 1);

@@ -257,6 +257,7 @@ export class VoiceConfigSession {
     this.timeout = timeout;
     this.onLog = onLog;
     this.online = false;
+    this.opened = false;
     this.waiters = new Set();
     this.buffer = "";
     this.decoder = new TextDecoder();
@@ -271,6 +272,7 @@ export class VoiceConfigSession {
     for (;;) {
       try {
         await this.port.open({ baudRate: 115200 });
+        this.opened = true;
         break;
       } catch (e) {
         const remaining = deadline - Date.now();
@@ -288,7 +290,7 @@ export class VoiceConfigSession {
     } catch (e) {
       this.reader?.releaseLock();
       this.reader = null;
-      await this.port.close().catch(() => {});
+      await this.port.close().then(() => { this.opened = false; }, () => {});
       throw new LocalizedError("error.OPEN", { error: e?.message || e?.name || String(e) });
     }
     this.online = true;
@@ -412,9 +414,13 @@ export class VoiceConfigSession {
       await Promise.race([this.writing, new Promise((resolve) => { timer = setTimeout(resolve, this.timeout); })]);
       clearTimeout(timer);
       this.writer?.releaseLock();
-      await this.port.close().catch((e) => {
-        throw new LocalizedError("error.CLOSE", { error: e?.message || e?.name || String(e) });
-      });
+      if (!this.opened) return;
+      await this.port.close().then(
+        () => { this.opened = false; },
+        (e) => {
+          throw new LocalizedError("error.CLOSE", { error: e?.message || e?.name || String(e) });
+        },
+      );
     })();
     return this.closed;
   }
