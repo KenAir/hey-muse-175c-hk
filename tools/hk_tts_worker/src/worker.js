@@ -114,6 +114,31 @@ export function parseMinimaxModel(rawModel, forceCn = false, fallback = DEFAULT_
   return { model, endpoint: cn ? MINIMAX_CN_URL : MINIMAX_IO_URL };
 }
 
+export function formatEdgeVoiceName(shortOrFull) {
+  const v = String(shortOrFull || DEFAULT_EDGE_VOICE).trim();
+  const m = v.match(/^([a-z]{2,}(?:-[A-Z][a-z]{3})?)-([A-Z]{2,})-(.+Neural)$/);
+  if (!m) return v;
+  let [, lang, region, name] = m;
+  const dash = name.indexOf("-");
+  if (dash !== -1) {
+    region = `${region}-${name.slice(0, dash)}`;
+    name = name.slice(dash + 1);
+  }
+  return `Microsoft Server Speech Text to Speech Voice (${lang}-${region}, ${name})`;
+}
+
+export function formatEdgeDate(d = new Date()) {
+  const days = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
+  const months = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+  const pad2 = (n) => String(n).padStart(2, "0");
+  return (
+    `${days[d.getUTCDay()]} ${months[d.getUTCMonth()]} ` +
+    `${pad2(d.getUTCDate())} ${d.getUTCFullYear()} ` +
+    `${pad2(d.getUTCHours())}:${pad2(d.getUTCMinutes())}:${pad2(d.getUTCSeconds())} ` +
+    `GMT+0000 (Coordinated Universal Time)`
+  );
+}
+
 export function escapeXml(s) {
   return String(s)
     .replaceAll("&", "&amp;")
@@ -324,7 +349,7 @@ async function handleEdge(request, payload, text, env) {
   const rate = speedToRate(payload.speed ?? 1.0);
   const pitch = resolvePitch(payload.pitch, env?.DEFAULT_EDGE_PITCH || DEFAULT_EDGE_PITCH);
 
-  const connId = randomHex(16);
+  const connId = randomHex(16).toLowerCase();
   const secMsGec = generateSecMsGecV2();
   const wsUrl =
     `${EDGE_WSS_BASE}&ConnectionId=${connId}` +
@@ -354,22 +379,23 @@ async function handleEdge(request, payload, text, env) {
   }
   ws.accept();
 
-  const dateStr = new Date().toUTCString().replace("GMT", "GMT+0000 (Coordinated Universal Time)");
+  const dateStr = formatEdgeDate();
+  const fullVoice = formatEdgeVoiceName(voice);
   const configMsg =
     `X-Timestamp:${dateStr}\r\n` +
     `Content-Type:application/json; charset=utf-8\r\n` +
     `Path:speech.config\r\n\r\n` +
-    `{"context":{"synthesis":{"audio":{"metadataoptions":{"sentenceBoundaryEnabled":"false","wordBoundaryEnabled":"false"},"outputFormat":"audio-24khz-48kbitrate-mono-mp3"}}}}\r\n`;
+    `{"context":{"synthesis":{"audio":{"metadataoptions":{"sentenceBoundaryEnabled":"true","wordBoundaryEnabled":"false"},"outputFormat":"audio-24khz-48kbitrate-mono-mp3"}}}}\r\n`;
 
   const ssml =
-    `<speak version='1.0' xmlns='http://www.w3.org/2001/10/synthesis' xml:lang='zh-HK'>` +
-    `<voice name='${escapeXml(voice)}'>` +
+    `<speak version='1.0' xmlns='http://www.w3.org/2001/10/synthesis' xml:lang='en-US'>` +
+    `<voice name='${escapeXml(fullVoice)}'>` +
     `<prosody pitch='${escapeXml(pitch)}' rate='${escapeXml(rate)}' volume='+0%'>` +
     `${escapeXml(text)}` +
     `</prosody></voice></speak>`;
 
   const ssmlMsg =
-    `X-RequestId:${connId}\r\n` +
+    `X-RequestId:${randomHex(16).toLowerCase()}\r\n` +
     `Content-Type:application/ssml+xml\r\n` +
     `X-Timestamp:${dateStr}Z\r\n` +
     `Path:ssml\r\n\r\n` +

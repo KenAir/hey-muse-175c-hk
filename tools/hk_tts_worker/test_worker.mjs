@@ -7,6 +7,8 @@ import { generateSecMsGecV2 } from "./src/edge_drm.js";
 import {
   createMinimaxSseToMp3Stream,
   extractEdgeAudioPayload,
+  formatEdgeDate,
+  formatEdgeVoiceName,
   hexToBytes,
   isMinimaxModel,
   parseMinimaxModel,
@@ -54,6 +56,18 @@ test("model and voice routing helpers", () => {
 
   assert.equal(resolveEdgeVoice("hiugaai"), "zh-HK-HiuGaaiNeural");
   assert.equal(resolveEdgeVoice("alloy"), "zh-HK-HiuMaanNeural");
+  assert.equal(
+    formatEdgeVoiceName("zh-HK-HiuGaaiNeural"),
+    "Microsoft Server Speech Text to Speech Voice (zh-HK, HiuGaaiNeural)"
+  );
+  assert.equal(
+    formatEdgeVoiceName("zh-HK-HiuMaanNeural"),
+    "Microsoft Server Speech Text to Speech Voice (zh-HK, HiuMaanNeural)"
+  );
+  assert.equal(
+    formatEdgeDate(new Date("2026-12-27T12:25:05Z")),
+    "Sun Dec 27 2026 12:25:05 GMT+0000 (Coordinated Universal Time)"
+  );
   assert.equal(resolveMinimaxVoice("cute"), "Cantonese_CuteGirl");
   assert.equal(resolveMinimaxVoice("my_cloned_voice_01"), "my_cloned_voice_01");
   assert.equal(speedToRate(1.15), "+15%");

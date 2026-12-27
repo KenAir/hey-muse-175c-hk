@@ -1,9 +1,6 @@
-// Hey Muse 1.75C HK — Standalone Single-File Cloudflare Worker.
-// Copy & paste this entire file directly into Cloudflare Dashboard:
-// Workers & Pages -> Create Worker -> Edit Code -> Paste -> Deploy.
-// Generated from src/edge_drm.js + src/worker.js (zero local imports).
+// Hey Muse 1.75C HK — Self-contained Cloudflare Worker (copy-paste into Dashboard).
+// Generated from src/edge_drm.js + src/worker.js — zero external imports.
 
-// === edge_drm.js ===
 // Bit-exact JS port of edge-tts v7.4.3 Sec-MS-GEC v2 token generator
 // (SEC_MS_GEC_VERSION = "2-143.0.3650.75").
 
@@ -261,7 +258,6 @@ export function randomHex(byteLen = 16) {
   return bytesToUpperHex(buf);
 }
 
-// === worker.js ===
 // Hey Muse 1.75C HK — Zero-credit-card Cloudflare Worker Cantonese TTS Relay.
 // Supports both Microsoft Edge Neural TTS (free) and MiniMax t2a_v2 streaming
 // (speech-2.8-turbo / speech-2.6-turbo / speech-02-turbo) via OpenAI-compatible
@@ -368,6 +364,31 @@ export function parseMinimaxModel(rawModel, forceCn = false, fallback = DEFAULT_
     model = fallback;
   }
   return { model, endpoint: cn ? MINIMAX_CN_URL : MINIMAX_IO_URL };
+}
+
+export function formatEdgeVoiceName(shortOrFull) {
+  const v = String(shortOrFull || DEFAULT_EDGE_VOICE).trim();
+  const m = v.match(/^([a-z]{2,}(?:-[A-Z][a-z]{3})?)-([A-Z]{2,})-(.+Neural)$/);
+  if (!m) return v;
+  let [, lang, region, name] = m;
+  const dash = name.indexOf("-");
+  if (dash !== -1) {
+    region = `${region}-${name.slice(0, dash)}`;
+    name = name.slice(dash + 1);
+  }
+  return `Microsoft Server Speech Text to Speech Voice (${lang}-${region}, ${name})`;
+}
+
+export function formatEdgeDate(d = new Date()) {
+  const days = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
+  const months = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+  const pad2 = (n) => String(n).padStart(2, "0");
+  return (
+    `${days[d.getUTCDay()]} ${months[d.getUTCMonth()]} ` +
+    `${pad2(d.getUTCDate())} ${d.getUTCFullYear()} ` +
+    `${pad2(d.getUTCHours())}:${pad2(d.getUTCMinutes())}:${pad2(d.getUTCSeconds())} ` +
+    `GMT+0000 (Coordinated Universal Time)`
+  );
 }
 
 export function escapeXml(s) {
@@ -580,7 +601,7 @@ async function handleEdge(request, payload, text, env) {
   const rate = speedToRate(payload.speed ?? 1.0);
   const pitch = resolvePitch(payload.pitch, env?.DEFAULT_EDGE_PITCH || DEFAULT_EDGE_PITCH);
 
-  const connId = randomHex(16);
+  const connId = randomHex(16).toLowerCase();
   const secMsGec = generateSecMsGecV2();
   const wsUrl =
     `${EDGE_WSS_BASE}&ConnectionId=${connId}` +
@@ -610,22 +631,23 @@ async function handleEdge(request, payload, text, env) {
   }
   ws.accept();
 
-  const dateStr = new Date().toUTCString().replace("GMT", "GMT+0000 (Coordinated Universal Time)");
+  const dateStr = formatEdgeDate();
+  const fullVoice = formatEdgeVoiceName(voice);
   const configMsg =
     `X-Timestamp:${dateStr}\r\n` +
     `Content-Type:application/json; charset=utf-8\r\n` +
     `Path:speech.config\r\n\r\n` +
-    `{"context":{"synthesis":{"audio":{"metadataoptions":{"sentenceBoundaryEnabled":"false","wordBoundaryEnabled":"false"},"outputFormat":"audio-24khz-48kbitrate-mono-mp3"}}}}\r\n`;
+    `{"context":{"synthesis":{"audio":{"metadataoptions":{"sentenceBoundaryEnabled":"true","wordBoundaryEnabled":"false"},"outputFormat":"audio-24khz-48kbitrate-mono-mp3"}}}}\r\n`;
 
   const ssml =
-    `<speak version='1.0' xmlns='http://www.w3.org/2001/10/synthesis' xml:lang='zh-HK'>` +
-    `<voice name='${escapeXml(voice)}'>` +
+    `<speak version='1.0' xmlns='http://www.w3.org/2001/10/synthesis' xml:lang='en-US'>` +
+    `<voice name='${escapeXml(fullVoice)}'>` +
     `<prosody pitch='${escapeXml(pitch)}' rate='${escapeXml(rate)}' volume='+0%'>` +
     `${escapeXml(text)}` +
     `</prosody></voice></speak>`;
 
   const ssmlMsg =
-    `X-RequestId:${connId}\r\n` +
+    `X-RequestId:${randomHex(16).toLowerCase()}\r\n` +
     `Content-Type:application/ssml+xml\r\n` +
     `X-Timestamp:${dateStr}Z\r\n` +
     `Path:ssml\r\n\r\n` +
