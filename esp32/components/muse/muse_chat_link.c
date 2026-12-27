@@ -1629,3 +1629,9 @@ size_t muse_chat_mp3_selftest(int16_t **pcm)
     *pcm = NULL;
     return 0;
 }
+
+bool muse_chat_speak_local(const char *text)
+{
+    (void)text;
+    return false;
+}

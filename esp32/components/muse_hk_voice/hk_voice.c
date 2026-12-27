@@ -59,9 +59,7 @@ static const char *stt_mode_label_for(hk_stt_mode_t mode)
 #if !CONFIG_MUSE_UI_FREEINK
 static bool ui_get_zh_hk(void)
 {
-    hk_voice_cfg_t cfg;
-    hk_voice_config_get(&cfg);
-    return cfg.ui_zh_hk;
+    return hk_voice_config_get_ui_zh_hk();
 }
 
 static void ui_set_zh_hk(bool zh_hk)
@@ -74,17 +72,17 @@ static void ui_set_zh_hk(bool zh_hk)
 
 static const char *ui_tts_mode_label(void)
 {
-    hk_voice_cfg_t cfg;
-    hk_voice_config_get(&cfg);
-    return tts_mode_label_for(cfg.tts_mode);
+    hk_voice_summary_t s;
+    hk_voice_config_get_summary(&s);
+    return tts_mode_label_for(s.tts_mode);
 }
 
 static const char *ui_cycle_tts_mode(void)
 {
-    hk_voice_cfg_t cfg;
-    hk_voice_config_get(&cfg);
+    hk_voice_summary_t s;
+    hk_voice_config_get_summary(&s);
     hk_tts_mode_t next;
-    switch (cfg.tts_mode) {
+    switch (s.tts_mode) {
     case HK_TTS_OFF:
         next = HK_TTS_FISH;
         break;
@@ -102,27 +100,27 @@ static const char *ui_cycle_tts_mode(void)
     esp_err_t err = hk_voice_config_set_tts_mode(next);
     if (err != ESP_OK) {
         ESP_LOGW(TAG, "failed to persist tts_mode=%d: %d", (int)next, (int)err);
-        return tts_mode_label_for(cfg.tts_mode);
+        return tts_mode_label_for(s.tts_mode);
     }
     return tts_mode_label_for(next);
 }
 
 static const char *ui_stt_mode_label(void)
 {
-    hk_voice_cfg_t cfg;
-    hk_voice_config_get(&cfg);
-    return stt_mode_label_for(cfg.stt_mode);
+    hk_voice_summary_t s;
+    hk_voice_config_get_summary(&s);
+    return stt_mode_label_for(s.stt_mode);
 }
 
 static const char *ui_cycle_stt_mode(void)
 {
-    hk_voice_cfg_t cfg;
-    hk_voice_config_get(&cfg);
-    hk_stt_mode_t next = cfg.stt_mode == HK_STT_GEMINI ? HK_STT_MUSE : HK_STT_GEMINI;
+    hk_voice_summary_t s;
+    hk_voice_config_get_summary(&s);
+    hk_stt_mode_t next = s.stt_mode == HK_STT_GEMINI ? HK_STT_MUSE : HK_STT_GEMINI;
     esp_err_t err = hk_voice_config_set_stt_mode(next);
     if (err != ESP_OK) {
         ESP_LOGW(TAG, "failed to persist stt_mode=%d: %d", (int)next, (int)err);
-        return stt_mode_label_for(cfg.stt_mode);
+        return stt_mode_label_for(s.stt_mode);
     }
     return stt_mode_label_for(next);
 }
@@ -151,9 +149,7 @@ void hk_voice_init(void)
     }
 
 #if CONFIG_MUSE_UI_LANG_BILINGUAL_HK
-    hk_voice_cfg_t cfg;
-    hk_voice_config_get(&cfg);
-    muse_lang_set_zh_hk(cfg.ui_zh_hk);
+    muse_lang_set_zh_hk(hk_voice_config_get_ui_zh_hk());
     hk_voice_config_set_lang_cb(muse_lang_set_zh_hk);
 #endif
 

@@ -454,6 +454,56 @@ void hk_voice_config_get(hk_voice_cfg_t *out)
     lock_give();
 }
 
+static bool cfg_tts_ready_locked(const hk_voice_cfg_t *cfg)
+{
+    switch (cfg->tts_mode) {
+    case HK_TTS_FISH:
+        return cfg->tts_key[0] != '\0';
+    case HK_TTS_AZURE: {
+        const char *region = cfg->tts_region[0] ? cfg->tts_region : HK_AZURE_DEFAULT_REGION;
+        return cfg->tts_key[0] != '\0' && region_valid(region);
+    }
+    case HK_TTS_RELAY:
+        return cfg->tts_url[0] != '\0' && hk_voice_url_allowed(cfg->tts_url);
+    case HK_TTS_OFF:
+    default:
+        return false;
+    }
+}
+
+bool hk_voice_config_get_ui_zh_hk(void)
+{
+    bool zh_hk = true;
+    if (lock_take()) {
+        zh_hk = s_inited ? s_cfg.ui_zh_hk : true;
+        lock_give();
+    }
+    return zh_hk;
+}
+
+void hk_voice_config_get_summary(hk_voice_summary_t *out)
+{
+    if (!out) {
+        return;
+    }
+    out->ui_zh_hk = true;
+    out->stt_mode = HK_STT_GEMINI;
+    out->stt_key_set = false;
+    out->tts_mode = HK_TTS_FISH;
+    out->tts_ready = false;
+    if (!lock_take()) {
+        return;
+    }
+    if (s_inited) {
+        out->ui_zh_hk = s_cfg.ui_zh_hk;
+        out->stt_mode = s_cfg.stt_mode;
+        out->stt_key_set = s_cfg.stt_key[0] != '\0';
+        out->tts_mode = s_cfg.tts_mode;
+        out->tts_ready = cfg_tts_ready_locked(&s_cfg);
+    }
+    lock_give();
+}
+
 void hk_voice_config_set_lang_cb(void (*cb)(bool zh_hk))
 {
     if (s_lock && lock_take()) {

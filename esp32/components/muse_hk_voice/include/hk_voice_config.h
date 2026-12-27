@@ -57,12 +57,22 @@ typedef struct {
     bool cantonese_hint;
 } hk_voice_cfg_t;
 
+typedef struct {
+    bool ui_zh_hk;
+    hk_stt_mode_t stt_mode;
+    bool stt_key_set;
+    hk_tts_mode_t tts_mode;
+    bool tts_ready;
+} hk_voice_summary_t;
+
 void hk_voice_config_defaults(hk_voice_cfg_t *out);
 bool hk_voice_url_allowed(const char *url);
 bool hk_voice_token_safe(const char *s, size_t max_len);
 
 esp_err_t hk_voice_config_init(void);
 void hk_voice_config_get(hk_voice_cfg_t *out);
+bool hk_voice_config_get_ui_zh_hk(void);
+void hk_voice_config_get_summary(hk_voice_summary_t *out);
 void hk_voice_config_set_lang_cb(void (*cb)(bool zh_hk));
 
 esp_err_t hk_voice_config_set_ui_zh_hk(bool zh_hk);

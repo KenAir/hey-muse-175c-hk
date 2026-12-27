@@ -152,23 +152,35 @@ class UpstreamHookContracts(unittest.TestCase):
             self.assertIn(call, hk_c)
         self.assertIn("#if CONFIG_MUSE_UI_LANG_BILINGUAL_HK", hk_c)
         self.assertIn("#if CONFIG_MUSE_VOICE_SESSION", hk_c)
-        self.assertIn("#if !CONFIG_MUSE_UI_FREEINK", hk_c)
+        self.assertIn("hk_voice_config_get_ui_zh_hk()", hk_c)
+        self.assertIn("hk_voice_config_get_summary(", hk_c)
+        self.assertNotIn("hk_voice_cfg_t", hk_c)
+        self.assertIn("bool hk_voice_config_get_ui_zh_hk(void);", _read(HK / "include" / "hk_voice_config.h"))
+        self.assertIn("void hk_voice_config_get_summary(hk_voice_summary_t *out);", _read(HK / "include" / "hk_voice_config.h"))
+        self.assertIn("bool muse_chat_speak_local(const char *text)", _read(MUSE / "muse_chat_link.c"))
 
         session = _read(MUSE / "muse_chat_session.cpp")
         rec_fn = _between(session, "static bool record_ext_stt(void)", "\nstatic std::mutex s_local_lock;")
         self.assertIn("static int16_t in[MIC_RATE / 50];", rec_fn)
         self.assertIn("note_goes_on()", rec_fn)
-        self.assertIn("NOTE_MAX_BYTES", rec_fn)
+        self.assertIn("EXT_STT_MAX_BYTES", rec_fn)
+        self.assertIn("#define EXT_STT_MAX_BYTES (MIC_RATE * 2 * 15)", session)
+        self.assertIn("#define EXT_STT_TIMEOUT_US (18 * 1000000LL)", session)
 
         stt_sec = _between(session, "/* ---- Transcribing speech (muse_stt.h)",
                            "/* ---- Speaking replies (muse_tts.h)")
         self.assertIn("psram_alloc(1024)", stt_sec)
+        self.assertIn("EXT_STT_TIMEOUT_US", stt_sec)
         self.assertNotRegex(stt_sec, r"\bchar\s+\w+\[1024\]")
 
         speak_fn = _between(session, 'extern "C" bool muse_chat_speak_local(', "\n}\n")
         self.assertIn("psram_alloc(CAPTION_TEXT)", speak_fn)
-        self.assertIn("s_local_pending.load()", speak_fn)
+        self.assertIn("s_local_text != nullptr || s_local_busy.load()", speak_fn)
         self.assertIn("s_local_pending.store(true)", speak_fn)
+        self.assertIn("s_local_busy.store(true)", speak_fn)
+
+        drop_conn = _between(session, "static void drop_connection(const char *why)", "\nstatic bool ")
+        self.assertIn("if (in_turn && !s_turn.local_speak)", drop_conn)
 
         chat_loop = _between(session, "static void chat_task(void *arg)", "\n/* ---- Public API ---- */")
         self.assertIn("s_turn.local_speak && s_turn.phase == P_WAIT_REPLY", chat_loop)
@@ -197,8 +209,17 @@ class UpstreamHookContracts(unittest.TestCase):
                               "/* Moves mic audio to the dictation")
         rec_fn = _between(session, "static bool record_ext_stt(void)",
                           "\nstatic std::mutex s_local_lock;")
+        local_sec = _between(session, "static std::mutex s_local_lock;",
+                             "\nstatic void on_event(cJSON *line)")
+        cmd_local_case = _between(session, "    case CMD_LOCAL_SPEAK:", "    case CMD_OPTION:")
+        incoming_and_speak = _between(session, 'extern "C" bool muse_chat_incoming(void)',
+                                      '\nextern "C" muse_chat_ev_t muse_chat_turn_event(')
         check_fn = _between(session, "static void check_turn(void)", "/* ---- Inbound dispatch")
-        turn_finish_decl = "static const muse_stt_provider_t *ext_stt_provider(void);\nstatic void ext_stt_cancel(void);\n"
+        turn_finish_decl = (
+            "static const muse_stt_provider_t *ext_stt_provider(void);\n"
+            "static void ext_stt_cancel(void);\n"
+            "static std::atomic<bool> s_local_busy{false};\n"
+        )
 
         cpp_src = r"""
 #include <atomic>
@@ -207,48 +228,82 @@ class UpstreamHookContracts(unittest.TestCase):
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <mutex>
 #include "host_compat.h"
 #include "minimp3.h"
+#include "muse_chat.h"
 #include "muse_stt.h"
+#include "muse_tts.h"
 #include "muse_chat_priv.h"
 #define MUSE_CHAT_SESSION_MAX 36
 #define ESP_LOGI(...) ((void)0)
 #define ESP_LOGW(...) ((void)0)
 #define ESP_LOGE(...) ((void)0)
+#define pdMS_TO_TICKS(ms) (ms)
+#define pdTRUE 1
 enum mark_t { M_TEXT, M_DONE, M_SENT, M_MP3, M_RELEASE };
-static void mark(mark_t) {}
+static void mark(mark_t m) { (void)m; }
 struct cJSON {};
+static void cJSON_Delete(cJSON *p) { (void)p; }
+enum cmd_type_t : uint8_t { CMD_OPTION, CMD_LOCAL_SPEAK, CMD_INCOMING };
+struct cmd_t { cmd_type_t type; uint32_t gen; char *text; };
 """ + constants + types + r"""
+struct ev_t { muse_chat_ev_t type; uint32_t gen; char text[EV_TEXT]; };
 static turn_t s_turn;
 static std::atomic<uint32_t> s_gen{1};
+static std::atomic<bool> s_incoming{false};
+static std::atomic<const muse_tts_provider_t *> s_tts{nullptr};
+static int s_marks[4];
+static char s_reply_shown[EV_TEXT];
 static int64_t s_now = 1000000;
 static int64_t now_us(void) { return s_now; }
 static void *psram_alloc(size_t n) { return malloc(n); }
-static int s_note_opens = 0, s_fails = 0, s_posts = 0;
-static char s_last_fail[64], s_last_post[128];
+static int s_note_opens = 0, s_fails = 0, s_posts = 0, s_dones = 0, s_replies = 0;
+static char s_last_fail[64], s_last_post[128], s_last_reply[128];
 static uint8_t s_mic_buf[32000];
 static size_t s_mic_pos = 0, s_mic_len = 0;
-static int s_in_dummy;
-static int *s_in = &s_in_dummy;
-static size_t xStreamBufferReceive(int *, void *dst, size_t n, int) {
+static int s_in_dummy, s_cmds_dummy, s_events_dummy;
+static int *s_in = &s_in_dummy, *s_cmds = &s_cmds_dummy, *s_events = &s_events_dummy;
+static cmd_t s_last_cmd;
+static int s_cmd_count = 0;
+static ev_t s_last_ev;
+static int s_ev_count = 0;
+static int xQueueSend(int *q, const void *item, int wait) {
+    (void)wait;
+    if (q == s_cmds) { s_last_cmd = *static_cast<const cmd_t *>(item); s_cmd_count++; return pdTRUE; }
+    if (q == s_events) { s_last_ev = *static_cast<const ev_t *>(item); s_ev_count++; return pdTRUE; }
+    return 0;
+}
+static size_t xStreamBufferReceive(int *sb, void *dst, size_t n, int wait) {
+    (void)sb; (void)wait;
     size_t avail = s_mic_len - s_mic_pos;
     if (n > avail) n = avail;
     if (n) { memcpy(dst, s_mic_buf + s_mic_pos, n); s_mic_pos += n; }
     return n;
 }
 static bool note_goes_on(void) { return s_gen.load() == s_turn.gen; }
-static bool turn_start(uint32_t gen, bool) {
+static bool turn_start(uint32_t gen, bool typed) {
+    (void)typed;
     s_turn = turn_t{}; s_turn.gen = gen; s_turn.tts_msg = -1; return true;
 }
 static bool turn_chat(void) { return true; }
 static const char *muse_chat_node_id(void) { return "node-1"; }
 static bool muse_chat_node_field(char *out, size_t cap, const char *id) { strlcpy(out, id, cap); return true; }
 static bool open_note(void) { s_note_opens++; return true; }
-static void disconnect(const char *) {}
-static int64_t open_stream(int, const char *, const char *, const char *, const char *, const char *, bool) { return 1; }
+static void disconnect(const char *why) { (void)why; }
+static int64_t open_stream(int kind, const char *verb, const char *path, const char *ct,
+                           const char *accept, const char *body, bool end_body) {
+    (void)kind; (void)verb; (void)path; (void)ct; (void)accept; (void)body; (void)end_body;
+    return 1;
+}
 #define K_DICT 0
-static void on_dictation_end(bool) {}
-static void turn_done(bool) { s_turn.phase = P_IDLE; }
+static void on_dictation_end(bool ok) { (void)ok; }
+static bool muse_options_pending(void) { return false; }
+static void drain_out(void) {}
+static void post(cmd_type_t type, uint32_t gen) {
+    cmd_t cmd{ type, gen, nullptr };
+    xQueueSend(s_cmds, &cmd, 0);
+}
 static bool s_incoming_used = false;
 static void pending_arm(void) {}
 static void log_marks(void) {}
@@ -256,8 +311,13 @@ static void turn_detach(void) {}
 """ + turn_finish_decl + r"""
 static void turn_finish(void) {
     s_turn.phase = P_IDLE;
+    if (s_turn.local_speak) {
+        s_turn.local_speak = false;
+        s_local_busy.store(false);
+    }
     ext_stt_cancel();
 }
+static void turn_done(bool complete) { (void)complete; s_dones++; turn_finish(); }
 static void turn_fail(const char *why) {
     s_fails++;
     strlcpy(s_last_fail, why, sizeof(s_last_fail));
@@ -268,7 +328,18 @@ static void post_chat(const char *text) {
     strlcpy(s_last_post, text, sizeof(s_last_post));
     s_turn.phase = P_WAIT_REPLY;
 }
-""" + stt_sec + turn_begin + rec_fn + check_fn + r"""
+static void add_reply_text(int i, const char *text) {
+    (void)i;
+    s_replies++;
+    strlcpy(s_last_reply, text, sizeof(s_last_reply));
+}
+""" + stt_sec + turn_begin + rec_fn + local_sec + check_fn + incoming_and_speak + r"""
+static void dispatch_cmd(const cmd_t &cmd) {
+    switch (cmd.type) {
+""" + cmd_local_case + r"""
+    default: break;
+    }
+}
 static bool g_enabled = false, g_begin_ok = true, g_finish_ok = true;
 static muse_stt_state_t g_state = MUSE_STT_IDLE;
 static int g_cancels = 0, g_finishes = 0;
@@ -276,7 +347,7 @@ static size_t g_frames = 0;
 static char g_text[128];
 static bool fake_enabled(void) { return g_enabled; }
 static bool fake_begin(void) { return g_begin_ok; }
-static void fake_audio(const int16_t *, size_t frames) { g_frames += frames; }
+static void fake_audio(const int16_t *pcm, size_t frames) { (void)pcm; g_frames += frames; }
 static bool fake_finish(void) { g_finishes++; return g_finish_ok; }
 static muse_stt_state_t fake_state(void) { return g_state; }
 static size_t fake_take_text(char *out, size_t cap) {
@@ -284,12 +355,17 @@ static size_t fake_take_text(char *out, size_t cap) {
     return strlen(out);
 }
 static void fake_cancel(void) { g_cancels++; g_state = MUSE_STT_IDLE; }
+static bool fake_tts_start(const char *t) { (void)t; return true; }
+static size_t fake_tts_read(uint8_t *b, size_t n) { (void)b; (void)n; return 0; }
+static muse_tts_state_t fake_tts_state(void) { return MUSE_TTS_DONE; }
+static void fake_tts_cancel(void) {}
 
 int main() {
     static const muse_stt_provider_t partial = { fake_enabled, fake_begin, nullptr, fake_finish,
                                                  fake_state, fake_take_text, fake_cancel };
     static const muse_stt_provider_t full = { fake_enabled, fake_begin, fake_audio, fake_finish,
                                               fake_state, fake_take_text, fake_cancel };
+    static const muse_tts_provider_t fake_tts = { fake_tts_start, fake_tts_read, fake_tts_state, fake_tts_cancel };
 
     /* 1. Missing callback rejected -> upstream open_note() fallback. */
     muse_stt_set_provider(&partial);
@@ -330,7 +406,7 @@ int main() {
     turn_finish();
     assert(g_cancels == 1 && !s_turn.ext_stt);
 
-    /* 6. Timeout while waiting calls stt->cancel() and fails. */
+    /* 6. Timeout uses EXT_STT_TIMEOUT_US (18 s, not 15 s). */
     g_cancels = 0; s_fails = 0; s_mic_pos = 0; s_mic_len = 16000;
     turn_begin(1);
     s_turn.end_requested = true;
@@ -338,12 +414,44 @@ int main() {
     g_state = MUSE_STT_RUNNING;
     s_now += FINAL_TIMEOUT_US + 1;
     check_turn();
+    assert(s_fails == 0 && g_cancels == 0 && s_turn.ext_stt);
+    s_now += (EXT_STT_TIMEOUT_US - FINAL_TIMEOUT_US);
+    check_turn();
     assert(s_fails == 1 && g_cancels == 1 && !s_turn.ext_stt);
 
     /* 7. Null provider restores upstream behavior. */
     muse_stt_set_provider(nullptr);
     turn_begin(1);
     assert(s_note_opens == 3 && !s_turn.ext_stt);
+
+    /* 8. local_speak ownership transfer, concurrent rejection, and offline completion. */
+    s_tts.store(&fake_tts);
+    s_turn.texts = static_cast<char *>(calloc(MAX_MSGS, TEXT_MAX));
+    assert(muse_chat_speak_local("你好廣東話"));
+    assert(muse_chat_reply_waiting());
+    assert(!muse_chat_speak_local("覆蓋測試")); /* rejected while pending */
+    assert(muse_chat_incoming());
+    assert(s_last_cmd.type == CMD_LOCAL_SPEAK && s_last_cmd.text != nullptr);
+    assert(!muse_chat_speak_local("排隊中")); /* rejected while queued/playing */
+    dispatch_cmd(s_last_cmd);
+    assert(s_turn.local_speak && s_turn.phase == P_WAIT_REPLY && s_replies == 1);
+    assert(!strcmp(s_last_reply, "你好廣東話"));
+    assert(!muse_chat_speak_local("播放中")); /* rejected while active */
+    s_turn.msgs[0].tts = TTS_FINISHED;
+    s_dones = 0;
+    check_turn();
+    assert(s_dones == 1 && s_turn.phase == P_IDLE && !s_local_busy.load());
+
+    /* 9. CMD_LOCAL_SPEAK while busy emits DONE (not empty ERROR) and clears busy. */
+    assert(muse_chat_speak_local("忙線測試"));
+    assert(muse_chat_incoming());
+    s_turn.phase = P_WAIT_REPLY;
+    s_ev_count = 0;
+    dispatch_cmd(s_last_cmd);
+    assert(s_ev_count == 1 && s_last_ev.type == MUSE_CHAT_EV_DONE && !s_local_busy.load());
+    s_turn.phase = P_IDLE;
+
+    free(s_turn.texts);
     free(s_ext_stt_text);
     return 0;
 }
@@ -374,35 +482,35 @@ typedef int esp_err_t;
 static char g_log[256];
 #define ESP_LOGI(tag, fmt, ...) ((void)(tag), (void)snprintf(g_log, sizeof(g_log), fmt, __VA_ARGS__))
 static const char *TAG = "muse_ble";
-static void *heap_caps_calloc(size_t n, size_t s, int) { return calloc(n, s); }
+static void *heap_caps_calloc(size_t n, size_t s, int caps) { (void)caps; return calloc(n, s); }
 static void heap_caps_free(void *p) { free(p); }
 static void mbedtls_platform_zeroize(void *p, size_t n) { memset(p, 0, n); }
 static void muse_state_poke(void) {}
 #define BLE_HS_CONN_HANDLE_NONE 0xffff
 struct os_mbuf;
 static uint16_t s_conn = BLE_HS_CONN_HANDLE_NONE, s_status_handle;
-static struct os_mbuf *ble_hs_mbuf_from_flat(const void *, uint16_t) { return NULL; }
-static int ble_gatts_notify_custom(uint16_t, uint16_t, struct os_mbuf *) { return 0; }
+static struct os_mbuf *ble_hs_mbuf_from_flat(const void *d, uint16_t n) { (void)d; (void)n; return NULL; }
+static int ble_gatts_notify_custom(uint16_t c, uint16_t h, struct os_mbuf *om) { (void)c; (void)h; (void)om; return 0; }
 static char s_last[64];
 static bool set_up(void) { return true; }
 static volatile int64_t s_window_until_us;
 static int64_t esp_timer_get_time(void) { return 5000000; }
 static bool muse_ble_setup_window_open(void) { return false; }
-static bool parse_int(const char *, int, int, int *) { return false; }
-static void muse_settings_set_wifi_on(bool) {}
-static void muse_settings_set_wifi(const char *, const char *) {}
-static void muse_wifi_forget(const char *) {}
-static bool muse_settings_set_server_host(const char *) { return true; }
-static void muse_settings_set_vm_id(const char *) {}
-static esp_err_t muse_settings_set_device_token(const char *, bool) { return ESP_OK; }
+static bool parse_int(const char *v, int lo, int hi, int *out) { (void)v; (void)lo; (void)hi; (void)out; return false; }
+static void muse_settings_set_wifi_on(bool on) { (void)on; }
+static void muse_settings_set_wifi(const char *ssid, const char *pass) { (void)ssid; (void)pass; }
+static void muse_wifi_forget(const char *ssid) { (void)ssid; }
+static bool muse_settings_set_server_host(const char *h) { (void)h; return true; }
+static void muse_settings_set_vm_id(const char *v) { (void)v; }
+static esp_err_t muse_settings_set_device_token(const char *t, bool append) { (void)t; (void)append; return ESP_OK; }
 static void muse_chat_test(void) {}
 static void muse_voice_request_loopback(void) {}
-static void muse_settings_set_volume_by(int, int) {}
-static void muse_settings_set_speaker_on_by(int, int) {}
-static void muse_settings_set_mic_gain(int) {}
-static void muse_settings_set_brightness(int) {}
+static void muse_settings_set_volume_by(int v, int by) { (void)v; (void)by; }
+static void muse_settings_set_speaker_on_by(int v, int by) { (void)v; (void)by; }
+static void muse_settings_set_mic_gain(int v) { (void)v; }
+static void muse_settings_set_brightness(int v) { (void)v; }
 static int muse_settings_brightness_min(void) { return 10; }
-static void muse_settings_set_sleep_s(int) {}
+static void muse_settings_set_sleep_s(int v) { (void)v; }
 """ + ble_slice + r"""
 static int g_hook_calls = 0;
 static bool fake_hook(const char *cmd, const char *val, const char **res_out) {
