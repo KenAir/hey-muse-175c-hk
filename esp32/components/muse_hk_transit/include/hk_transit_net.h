@@ -27,7 +27,7 @@
 extern "C" {
 #endif
 
-#define HK_TRANSIT_PAGE_STOPS 5
+#define HK_TRANSIT_PAGE_STOPS 4
 
 typedef struct {
     bool busy;
