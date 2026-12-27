@@ -653,60 +653,83 @@ async function handleEdge(request, payload, text, env) {
     `Path:ssml\r\n\r\n` +
     ssml;
 
-  const stream = new ReadableStream({
-    start(controller) {
-      let closed = false;
-      const finish = (err) => {
-        if (closed) return;
-        closed = true;
-        try {
-          ws.close();
-        } catch {}
-        if (err) controller.error(err);
-        else controller.close();
-      };
+  const { audioBytes, diag } = await new Promise((resolve) => {
+    const chunks = [];
+    let totalLen = 0;
+    let settled = false;
+    const txtPaths = [];
+    let binCount = 0;
+    let closeCode = null;
+    let closeReason = "";
+    let errMsg = "";
 
-      const timer = setTimeout(() => finish(new Error("edge tts timeout")), 25000);
-
-      ws.addEventListener("message", (event) => {
-        if (closed) return;
-        if (typeof event.data === "string") {
-          if (event.data.includes("Path:turn.end")) {
-            clearTimeout(timer);
-            finish(null);
-          }
-          return;
-        }
-        const audio = extractEdgeAudioPayload(event.data);
-        if (audio && audio.byteLength > 0) {
-          controller.enqueue(new Uint8Array(audio));
-        }
-      });
-
-      ws.addEventListener("close", () => {
-        clearTimeout(timer);
-        finish(null);
-      });
-
-      ws.addEventListener("error", () => {
-        clearTimeout(timer);
-        finish(new Error("edge websocket error"));
-      });
-
-      ws.send(configMsg);
-      ws.send(ssmlMsg);
-    },
-    cancel() {
+    const finish = () => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
       try {
         ws.close();
       } catch {}
-    },
+      const merged = new Uint8Array(totalLen);
+      let off = 0;
+      for (const c of chunks) {
+        merged.set(c, off);
+        off += c.byteLength;
+      }
+      resolve({
+        audioBytes: merged,
+        diag: { closeCode, closeReason, txtPaths, binCount, errMsg, fullVoice, rate, pitch },
+      });
+    };
+
+    const timer = setTimeout(() => {
+      errMsg = "timeout";
+      finish();
+    }, 20000);
+
+    ws.addEventListener("message", (event) => {
+      if (settled) return;
+      if (typeof event.data === "string") {
+        const m = event.data.match(/Path:([^\r\n]+)/);
+        if (m && txtPaths.length < 10) txtPaths.push(m[1].trim());
+        if (event.data.includes("Path:turn.end")) {
+          finish();
+        }
+        return;
+      }
+      binCount++;
+      const audio = extractEdgeAudioPayload(event.data);
+      if (audio && audio.byteLength > 0) {
+        const copy = new Uint8Array(audio);
+        chunks.push(copy);
+        totalLen += copy.byteLength;
+      }
+    });
+
+    ws.addEventListener("close", (ev) => {
+      closeCode = ev?.code ?? null;
+      closeReason = String(ev?.reason || "");
+      finish();
+    });
+
+    ws.addEventListener("error", () => {
+      errMsg = "ws_error";
+      finish();
+    });
+
+    ws.send(configMsg);
+    ws.send(ssmlMsg);
   });
 
-  return new Response(stream, {
+  if (audioBytes.byteLength === 0) {
+    return jsonResp({ error: "edge returned 0 audio bytes", diag }, 502);
+  }
+
+  return new Response(audioBytes, {
     status: 200,
     headers: {
       "Content-Type": "audio/mpeg",
+      "Content-Length": String(audioBytes.byteLength),
       "Cache-Control": "no-store",
     },
   });
@@ -721,6 +744,7 @@ export default {
       return jsonResp({
         ok: true,
         service: "hey-muse-hk-tts-worker",
+        version: "2026-12-27-v3",
         backends: ["edge", "minimax"],
         edge_voices: [
           "zh-HK-HiuMaanNeural",
