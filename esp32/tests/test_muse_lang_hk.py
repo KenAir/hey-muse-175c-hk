@@ -228,6 +228,10 @@ class MuseLangHkTest(unittest.TestCase):
         self.assertIn("MUSE_CJK_FONT_NOTO_TC", kconfig)
 
         lang_h = (MUSE / "muse_lang.h").read_text(encoding="utf-8")
+        self.assertIn(
+            "#if CONFIG_MUSE_UI_LANG_BILINGUAL_HK && !CONFIG_MUSE_UI_LANG_VI && !CONFIG_MUSE_UI_LANG_PT_BR",
+            lang_h,
+        )
         self.assertIn("void muse_lang_set_zh_hk(bool on);", lang_h)
         self.assertIn("bool muse_lang_is_zh_hk(void);", lang_h)
 
@@ -240,6 +244,9 @@ class MuseLangHkTest(unittest.TestCase):
         settings_c = (MUSE / "muse_settings_ui.c").read_text(encoding="utf-8")
         self.assertIn("CONFIG_MUSE_UI_LANG_PT_BR || CONFIG_MUSE_UI_LANG_BILINGUAL_HK", settings_c)
         self.assertIn("const lv_font_t *sym = muse_lang_montserrat(", settings_c)
+        self.assertIn('snprintf(text, sizeof(text), "%s%s", back ? LV_SYMBOL_LEFT " " : "", T(title));', settings_c)
+        self.assertIn("lv_obj_add_flag(old_home, LV_OBJ_FLAG_HIDDEN);", settings_c)
+        self.assertIn("lv_obj_add_flag(old_voice, LV_OBJ_FLAG_HIDDEN);", settings_c)
         self.assertIn("build_voice_page(s_tile);", settings_c)
 
 

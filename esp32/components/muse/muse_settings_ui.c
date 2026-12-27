@@ -555,8 +555,8 @@ static lv_obj_t *page(lv_obj_t *tile, const char *title, bool back, lv_obj_t **l
     lv_obj_add_flag(p, LV_OBJ_FLAG_HIDDEN);
     catch_swipes(p);
 
-    char text[48];
-    snprintf(text, sizeof(text), "%s%s", back ? LV_SYMBOL_LEFT " " : "", title);
+    char text[64];
+    snprintf(text, sizeof(text), "%s%s", back ? LV_SYMBOL_LEFT " " : "", T(title));
     lv_obj_t *hit = lv_obj_create(p);
     lv_obj_remove_style_all(hit);
     lv_obj_set_size(hit, LV_SIZE_CONTENT, 44);
@@ -4115,9 +4115,11 @@ static void on_voice_lang(lv_event_t *e)
         s_home = NULL;
         s_voice = NULL;
         if (old_home) {
+            lv_obj_add_flag(old_home, LV_OBJ_FLAG_HIDDEN);
             drop(old_home);
         }
         if (old_voice) {
+            lv_obj_add_flag(old_voice, LV_OBJ_FLAG_HIDDEN);
             drop(old_voice);
         }
         build_home(s_tile);

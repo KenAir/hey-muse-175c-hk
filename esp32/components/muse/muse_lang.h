@@ -46,7 +46,7 @@ const char *muse_lang_message(const char *en);
 const char *muse_lang_menu(const char *en);
 
 /* Runtime toggle for Hong Kong Traditional Chinese / English bilingual UI. */
-#if CONFIG_MUSE_UI_LANG_BILINGUAL_HK
+#if CONFIG_MUSE_UI_LANG_BILINGUAL_HK && !CONFIG_MUSE_UI_LANG_VI && !CONFIG_MUSE_UI_LANG_PT_BR
 void muse_lang_set_zh_hk(bool on);
 bool muse_lang_is_zh_hk(void);
 #else
