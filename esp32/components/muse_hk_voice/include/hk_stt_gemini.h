@@ -45,6 +45,8 @@ unsigned hk_stt_host_dispatch_count(void);
 const uint8_t *hk_stt_host_wav_buf(void);
 bool hk_stt_host_finish_req(uint32_t gen, const char *json_response);
 bool hk_stt_host_fail_req(uint32_t gen);
+bool hk_stt_host_publish_text(uint32_t gen, const char *text);
+size_t hk_stt_host_text_len(void);
 #endif
 
 #ifdef __cplusplus

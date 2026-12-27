@@ -222,6 +222,11 @@ static void test_parse_response(void)
     assert(hk_stt_parse_gemini_response(multipart, out, sizeof(out)) == true);
     assert(strcmp(out, "聽日落唔落雨呀？") == 0);
 
+    /* Valid JSON with trailing ASCII whitespace succeeds. */
+    const char *ws_tail = "{\"candidates\":[{\"content\":{\"parts\":[{\"text\":\"hi\"}]}}]}  \r\n";
+    assert(hk_stt_parse_gemini_response(ws_tail, out, sizeof(out)) == true);
+    assert(strcmp(out, "hi") == 0);
+
     /* Exact-cap fit with surrounding whitespace beyond cap succeeds. */
     char exact[7]; /* 6 bytes for "你好" + NUL */
     const char *ws_wrap = "{\"candidates\":[{\"content\":{\"parts\":[{\"text\":\"   你好   \"}]}}]}";
@@ -237,6 +242,7 @@ static void test_parse_response(void)
         NULL,
         "",
         "{malformed",
+        "{\"candidates\":[{\"content\":{\"parts\":[{\"text\":\"hi\"}]}}]}garbage",
         "[]",
         "{}",
         "{\"error\":{\"code\":400,\"message\":\"bad request\"}}",
@@ -347,6 +353,27 @@ static void test_provider_state_machine(void)
     assert(hk_stt_host_finish_req(g3, resp1) == false);
     assert(p->state() == MUSE_STT_IDLE);
     assert(p->take_text(txt, sizeof(txt)) == 0);
+
+    /* Direct publish_text_if_gen() CAS rejection after cancel and across new turn. */
+    assert(hk_stt_host_publish_text(g3, "stale") == false);
+    assert(p->state() == MUSE_STT_IDLE);
+    assert(hk_stt_host_text_len() == 0);
+    assert(p->take_text(txt, sizeof(txt)) == 0);
+
+    assert(p->begin() == true);
+    p->audio(pcm, 2);
+    assert(p->finish() == true);
+    uint32_t g3_live = hk_stt_host_last_gen();
+    assert(g3_live != g3);
+    assert(hk_stt_host_publish_text(g3, "stale2") == false);
+    assert(p->state() == MUSE_STT_RUNNING);
+    assert(hk_stt_host_text_len() == 0);
+    assert(hk_stt_host_publish_text(g3_live, "新鮮文字") == true);
+    assert(p->state() == MUSE_STT_DONE);
+    assert(p->take_text(txt, sizeof(txt)) == strlen("新鮮文字"));
+    assert(strcmp(txt, "新鮮文字") == 0);
+    assert(p->state() == MUSE_STT_IDLE);
+    assert(hk_stt_host_text_len() == 0);
 
     /* Malformed response / transport failure transition to FAILED. */
     assert(p->begin() == true);

@@ -95,6 +95,7 @@ class HkSttStaticContractTest(unittest.TestCase):
         self.assertIn("esp_http_client", cmake)
         self.assertIn("mbedtls", cmake)
         self.assertIn("esp-tls", cmake)
+        self.assertIn("esp_timer", cmake)
 
         muse_stt_h = (MUSE_INC / "muse_stt.h").read_text(encoding="utf-8")
         for sym in (
@@ -129,7 +130,25 @@ class HkSttStaticContractTest(unittest.TestCase):
         self.assertIn("MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT", gemini_src)
         self.assertIn("xTaskCreateWithCaps", gemini_src)
         self.assertIn("HK_STT_TASK_STACK      10240", gemini_src)
-        self.assertIn("HK_STT_HTTP_TIMEOUT_MS 15000", gemini_src)
+        self.assertIn("HK_STT_HTTP_TIMEOUT_MS 5000", gemini_src)
+        self.assertIn("HK_STT_DEADLINE_US     15000000LL", gemini_src)
+        self.assertIn("esp_timer_get_time()", gemini_src)
+        self.assertIn("content_len > (int64_t)(HK_STT_RESP_BUF_BYTES - 1U)", gemini_src)
+        self.assertIn("atomic_compare_exchange_strong_explicit", gemini_src)
+        self.assertNotIn("atomic_store_explicit(&s_gen_state", gemini_src)
+        psram_match = re.search(
+            r"hk_psram_alloc\s*\([^)]*\)\s*\{(?P<body>.*?)\}",
+            gemini_src,
+            re.S,
+        )
+        self.assertIsNotNone(psram_match)
+        psram_non_host = psram_match.group("body").split("#else", 1)[0]
+        self.assertIn("heap_caps_malloc(n, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT)", psram_non_host)
+        self.assertNotIn("malloc(n)", psram_non_host.replace("heap_caps_malloc(n", ""))
+
+        format_src = (COMP / "hk_stt_format.c").read_text(encoding="utf-8")
+        self.assertIn("cJSON_ParseWithLengthOpts(json, json_len, &end, 0)", format_src)
+        self.assertIn("end != json + json_len", format_src)
 
         gemini_hdr = (COMP / "include" / "hk_stt_gemini.h").read_text(encoding="utf-8")
         self.assertIn("HK_STT_RESP_BUF_BYTES  16384", gemini_hdr)

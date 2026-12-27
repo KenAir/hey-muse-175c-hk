@@ -31,6 +31,7 @@
 #include "esp_heap_caps.h"
 #include "esp_http_client.h"
 #include "esp_log.h"
+#include "esp_timer.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/idf_additions.h"
 #include "freertos/semphr.h"
@@ -41,7 +42,8 @@ static const char *TAG = "hk_stt";
 
 #define HK_STT_TASK_STACK      10240
 #define HK_STT_TASK_PRIORITY   3
-#define HK_STT_HTTP_TIMEOUT_MS 15000
+#define HK_STT_HTTP_TIMEOUT_MS 5000
+#define HK_STT_DEADLINE_US     15000000LL
 #define HK_STT_WAV_BUF_BYTES   (HK_STT_WAV_HEADER_BYTES + HK_STT_MAX_PCM_BYTES)
 #define HK_STT_URL_MAX         160
 
@@ -114,9 +116,9 @@ static bool set_state_if_gen(uint32_t my_gen, muse_stt_state_t new_st)
     uint32_t cur = atomic_load_explicit(&s_gen_state, memory_order_acquire);
     while (gs_gen(cur) == my_gen) {
         uint32_t next = pack_gs(my_gen, new_st);
-        if (atomic_compare_exchange_weak_explicit(&s_gen_state, &cur, next,
-                                                  memory_order_release,
-                                                  memory_order_acquire)) {
+        if (atomic_compare_exchange_strong_explicit(&s_gen_state, &cur, next,
+                                                    memory_order_release,
+                                                    memory_order_acquire)) {
             return true;
         }
     }
@@ -134,12 +136,10 @@ static void secure_zero(void *p, size_t n)
 static void *hk_psram_alloc(size_t n)
 {
 #ifndef HK_HOST_TEST
-    void *p = heap_caps_malloc(n, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
-    if (p) {
-        return p;
-    }
-#endif
+    return heap_caps_malloc(n, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
+#else
     return malloc(n);
+#endif
 }
 
 static void hk_psram_free(void *p)
@@ -190,21 +190,35 @@ static bool publish_text_if_gen(uint32_t my_gen, const char *text)
 
     bool published = false;
     lock_take();
-    uint32_t gs = atomic_load_explicit(&s_gen_state, memory_order_acquire);
-    if (gs_gen(gs) == my_gen && gs_state(gs) == MUSE_STT_RUNNING) {
+    uint32_t expected = pack_gs(my_gen, MUSE_STT_RUNNING);
+    if (atomic_load_explicit(&s_gen_state, memory_order_acquire) == expected) {
         memcpy(s_text_buf, text, len + 1U);
         s_text_len = len;
         s_text_gen = my_gen;
-        atomic_store_explicit(&s_gen_state, pack_gs(my_gen, MUSE_STT_DONE), memory_order_release);
-        published = true;
+        if (atomic_compare_exchange_strong_explicit(&s_gen_state, &expected,
+                                                    pack_gs(my_gen, MUSE_STT_DONE),
+                                                    memory_order_release,
+                                                    memory_order_acquire)) {
+            published = true;
+        } else {
+            secure_zero(s_text_buf, len + 1U);
+            s_text_len = 0;
+            s_text_gen = 0;
+        }
     }
     lock_give();
     return published;
 }
 
 #ifndef HK_HOST_TEST
+static bool deadline_expired(int64_t deadline_us)
+{
+    return esp_timer_get_time() >= deadline_us;
+}
+
 static bool http_write_all(esp_http_client_handle_t client,
                            uint32_t my_gen,
+                           int64_t deadline_us,
                            const char *data,
                            size_t len,
                            bool *cancelled)
@@ -215,6 +229,10 @@ static bool http_write_all(esp_http_client_handle_t client,
             if (cancelled) {
                 *cancelled = true;
             }
+            return false;
+        }
+        if (deadline_expired(deadline_us)) {
+            ESP_LOGW(TAG, "STT deadline exceeded during write");
             return false;
         }
         int w = esp_http_client_write(client, data + sent, (int)(len - sent));
@@ -295,6 +313,12 @@ static bool perform_stt_http(uint32_t my_gen, const hk_voice_cfg_t *cfg, size_t 
         goto cleanup;
     }
 
+    int64_t deadline_us = esp_timer_get_time() + HK_STT_DEADLINE_US;
+    if (deadline_expired(deadline_us)) {
+        ESP_LOGW(TAG, "STT deadline exceeded before open");
+        goto cleanup;
+    }
+
     esp_err_t err = esp_http_client_open(client, (int)total_body_len);
     if (err != ESP_OK) {
         ESP_LOGW(TAG, "STT open failed: %s", esp_err_to_name(err));
@@ -302,12 +326,16 @@ static bool perform_stt_http(uint32_t my_gen, const hk_voice_cfg_t *cfg, size_t 
     }
     opened = true;
 
-    if (!http_write_all(client, my_gen, HK_STT_JSON_PREFIX, prefix_len, &cancelled)) {
+    if (!http_write_all(client, my_gen, deadline_us, HK_STT_JSON_PREFIX, prefix_len, &cancelled)) {
         goto cleanup;
     }
 
     size_t off = 0;
     while (off < wav_len) {
+        if (deadline_expired(deadline_us)) {
+            ESP_LOGW(TAG, "STT deadline exceeded during encode");
+            goto cleanup;
+        }
         size_t raw_n = wav_len - off;
         if (raw_n > HK_STT_B64_RAW_SLICE) {
             raw_n = HK_STT_B64_RAW_SLICE;
@@ -326,18 +354,22 @@ static bool perform_stt_http(uint32_t my_gen, const hk_voice_cfg_t *cfg, size_t 
             ESP_LOGE(TAG, "STT base64 encode failed");
             goto cleanup;
         }
-        if (!http_write_all(client, my_gen, s_b64_chunk, b64_n, &cancelled)) {
+        if (!http_write_all(client, my_gen, deadline_us, s_b64_chunk, b64_n, &cancelled)) {
             goto cleanup;
         }
         off += raw_n;
     }
 
-    if (!http_write_all(client, my_gen, HK_STT_JSON_SUFFIX, suffix_len, &cancelled)) {
+    if (!http_write_all(client, my_gen, deadline_us, HK_STT_JSON_SUFFIX, suffix_len, &cancelled)) {
         goto cleanup;
     }
 
     if (!is_current_gen(my_gen)) {
         cancelled = true;
+        goto cleanup;
+    }
+    if (deadline_expired(deadline_us)) {
+        ESP_LOGW(TAG, "STT deadline exceeded before headers");
         goto cleanup;
     }
 
@@ -352,11 +384,19 @@ static bool perform_stt_http(uint32_t my_gen, const hk_voice_cfg_t *cfg, size_t 
         ESP_LOGW(TAG, "STT HTTP status %d", status);
         goto cleanup;
     }
+    if (content_len > (int64_t)(HK_STT_RESP_BUF_BYTES - 1U)) {
+        ESP_LOGW(TAG, "STT response Content-Length too large: %lld", (long long)content_len);
+        goto cleanup;
+    }
 
     size_t resp_len = 0;
     for (;;) {
         if (!is_current_gen(my_gen)) {
             cancelled = true;
+            goto cleanup;
+        }
+        if (deadline_expired(deadline_us)) {
+            ESP_LOGW(TAG, "STT deadline exceeded during read (bytes=%u)", (unsigned)resp_len);
             goto cleanup;
         }
         if (resp_len >= HK_STT_RESP_BUF_BYTES - 1U) {
@@ -612,8 +652,14 @@ static bool hk_stt_enabled(void)
 static void hk_stt_cancel(void)
 {
     uint32_t cur = atomic_load_explicit(&s_gen_state, memory_order_acquire);
-    uint32_t gen = next_gen(gs_gen(cur));
-    atomic_store_explicit(&s_gen_state, pack_gs(gen, MUSE_STT_IDLE), memory_order_release);
+    for (;;) {
+        uint32_t next = pack_gs(next_gen(gs_gen(cur)), MUSE_STT_IDLE);
+        if (atomic_compare_exchange_strong_explicit(&s_gen_state, &cur, next,
+                                                    memory_order_release,
+                                                    memory_order_acquire)) {
+            return;
+        }
+    }
 }
 
 static bool hk_stt_begin(void)
@@ -625,14 +671,22 @@ static bool hk_stt_begin(void)
     }
 
     lock_take();
-    uint32_t cur = atomic_load_explicit(&s_gen_state, memory_order_acquire);
-    uint32_t gen = next_gen(gs_gen(cur));
     s_pcm_bytes = 0;
-    s_rec_gen = gen;
     s_text_buf[0] = '\0';
     s_text_len = 0;
     s_text_gen = 0;
-    atomic_store_explicit(&s_gen_state, pack_gs(gen, MUSE_STT_RECORDING), memory_order_release);
+    uint32_t cur = atomic_load_explicit(&s_gen_state, memory_order_acquire);
+    uint32_t gen = 0;
+    for (;;) {
+        gen = next_gen(gs_gen(cur));
+        uint32_t next = pack_gs(gen, MUSE_STT_RECORDING);
+        if (atomic_compare_exchange_strong_explicit(&s_gen_state, &cur, next,
+                                                    memory_order_release,
+                                                    memory_order_acquire)) {
+            break;
+        }
+    }
+    s_rec_gen = gen;
     lock_give();
     return true;
 }
@@ -679,19 +733,28 @@ static bool hk_stt_finish(void)
     lock_take();
     gs = atomic_load_explicit(&s_gen_state, memory_order_acquire);
     if (gs_state(gs) == MUSE_STT_RECORDING && gs_gen(gs) == s_rec_gen) {
+        uint32_t cur_gen = gs_gen(gs);
         if (s_pcm_bytes == 0) {
-            uint32_t next = next_gen(gs_gen(gs));
-            atomic_store_explicit(&s_gen_state, pack_gs(next, MUSE_STT_IDLE), memory_order_release);
+            uint32_t expected = gs;
+            uint32_t next = pack_gs(next_gen(cur_gen), MUSE_STT_IDLE);
+            (void)atomic_compare_exchange_strong_explicit(&s_gen_state, &expected, next,
+                                                          memory_order_release,
+                                                          memory_order_acquire);
         } else {
-            req_gen = gs_gen(gs);
+            uint32_t expected = gs;
+            uint32_t next = pack_gs(cur_gen, MUSE_STT_RUNNING);
             wav_len = HK_STT_WAV_HEADER_BYTES + s_pcm_bytes;
             hk_stt_write_wav_header(s_wav_buf, (uint32_t)s_pcm_bytes, HK_STT_SAMPLE_RATE);
 #ifndef HK_HOST_TEST
-            s_req_gen_slot = req_gen;
+            s_req_gen_slot = cur_gen;
             s_req_wav_len = wav_len;
 #endif
-            atomic_store_explicit(&s_gen_state, pack_gs(req_gen, MUSE_STT_RUNNING), memory_order_release);
-            started = true;
+            if (atomic_compare_exchange_strong_explicit(&s_gen_state, &expected, next,
+                                                        memory_order_release,
+                                                        memory_order_acquire)) {
+                req_gen = cur_gen;
+                started = true;
+            }
         }
     }
     lock_give();
@@ -730,24 +793,28 @@ static size_t hk_stt_take_text(char *out, size_t cap)
     size_t n = 0;
     lock_take();
     gs = atomic_load_explicit(&s_gen_state, memory_order_acquire);
-    if (gs_state(gs) == MUSE_STT_DONE && s_text_gen == gs_gen(gs) && s_text_len > 0) {
-        n = s_text_len;
-        if (n >= cap) {
-            n = cap - 1U;
-            while (n > 0 && ((unsigned char)s_text_buf[n] & 0xC0U) == 0x80U) {
-                n--;
+    uint32_t cur_gen = gs_gen(gs);
+    if (gs_state(gs) == MUSE_STT_DONE && s_text_gen == cur_gen && s_text_len > 0) {
+        uint32_t expected = pack_gs(cur_gen, MUSE_STT_DONE);
+        uint32_t next = pack_gs(next_gen(cur_gen), MUSE_STT_IDLE);
+        if (atomic_compare_exchange_strong_explicit(&s_gen_state, &expected, next,
+                                                    memory_order_release,
+                                                    memory_order_acquire)) {
+            n = s_text_len;
+            if (n >= cap) {
+                n = cap - 1U;
+                while (n > 0 && ((unsigned char)s_text_buf[n] & 0xC0U) == 0x80U) {
+                    n--;
+                }
             }
+            if (n > 0) {
+                memcpy(out, s_text_buf, n);
+            }
+            out[n] = '\0';
+            secure_zero(s_text_buf, s_text_len + 1U);
+            s_text_len = 0;
+            s_text_gen = 0;
         }
-        if (n > 0) {
-            memcpy(out, s_text_buf, n);
-        }
-        out[n] = '\0';
-        secure_zero(s_text_buf, s_text_len + 1U);
-        s_text_len = 0;
-        s_text_gen = 0;
-        atomic_store_explicit(&s_gen_state,
-                              pack_gs(next_gen(gs_gen(gs)), MUSE_STT_IDLE),
-                              memory_order_release);
     }
     lock_give();
     return n;
@@ -771,7 +838,11 @@ const muse_stt_provider_t *hk_stt_get_provider(void)
 #ifdef HK_HOST_TEST
 void hk_stt_host_reset(void)
 {
-    atomic_store_explicit(&s_gen_state, 0, memory_order_release);
+    uint32_t cur = atomic_load_explicit(&s_gen_state, memory_order_acquire);
+    while (!atomic_compare_exchange_strong_explicit(&s_gen_state, &cur, 0,
+                                                    memory_order_release,
+                                                    memory_order_acquire)) {
+    }
     s_pcm_bytes = 0;
     s_rec_gen = 0;
     s_text_len = 0;
@@ -829,5 +900,15 @@ bool hk_stt_host_finish_req(uint32_t gen, const char *json_response)
 bool hk_stt_host_fail_req(uint32_t gen)
 {
     return set_state_if_gen(gen, MUSE_STT_FAILED);
+}
+
+bool hk_stt_host_publish_text(uint32_t gen, const char *text)
+{
+    return publish_text_if_gen(gen, text);
+}
+
+size_t hk_stt_host_text_len(void)
+{
+    return s_text_len;
 }
 #endif

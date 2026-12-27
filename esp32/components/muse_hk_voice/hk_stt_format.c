@@ -225,8 +225,13 @@ bool hk_stt_parse_gemini_response(const char *json, char *out, size_t cap)
     }
 
     bool ok = false;
-    cJSON *root = cJSON_ParseWithLength(json, strlen(json));
-    if (!cJSON_IsObject(root)) {
+    size_t json_len = strlen(json);
+    const char *end = NULL;
+    cJSON *root = cJSON_ParseWithLengthOpts(json, json_len, &end, 0);
+    while (end && end < json + json_len && is_ascii_ws((unsigned char)*end)) {
+        end++;
+    }
+    if (!cJSON_IsObject(root) || !end || end != json + json_len) {
         goto done;
     }
     if (obj_get_cs(root, "error") != NULL) {
