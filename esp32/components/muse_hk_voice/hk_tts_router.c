@@ -42,6 +42,7 @@ static const char *TAG = "hk_tts";
 #define HK_TTS_TASK_STACK       8192
 #define HK_TTS_TASK_PRIORITY    3
 #define HK_TTS_HTTP_TIMEOUT_MS  15000
+#define HK_TTS_HTTP_CHUNK_BYTES 2048
 #define HK_TTS_RING_WAIT_MS     15000
 #define HK_TTS_POLL_MS          5
 #define HK_TTS_AUTH_HDR_MAX     (HK_KEY_MAX + 16)
@@ -65,6 +66,9 @@ static uint32_t s_req_gen_slot = 0;
 #ifndef HK_HOST_TEST
 static SemaphoreHandle_t s_req_lock = NULL;
 static TaskHandle_t s_worker = NULL;
+static char *s_work_text = NULL;
+static hk_voice_cfg_t *s_work_cfg = NULL;
+static uint8_t *s_http_chunk = NULL;
 #else
 static uint32_t s_host_last_gen = 0;
 static unsigned s_host_dispatch_count = 0;
@@ -173,60 +177,9 @@ static bool cfg_ready_for_tts(const hk_voice_cfg_t *cfg)
 }
 
 #ifndef HK_HOST_TEST
-typedef struct {
-    uint32_t gen;
-    int status;
-    size_t written;
-    bool aborted;
-} hk_tts_http_ctx_t;
-
-static esp_err_t on_http_event(esp_http_client_event_t *evt)
+static bool is_current_gen(uint32_t gen)
 {
-    hk_tts_http_ctx_t *ctx = (hk_tts_http_ctx_t *)evt->user_data;
-    if (!ctx || evt->event_id != HTTP_EVENT_ON_DATA || !evt->data || evt->data_len <= 0) {
-        return ESP_OK;
-    }
-    if (gs_gen(atomic_load_explicit(&s_gen_state, memory_order_acquire)) != ctx->gen) {
-        ctx->aborted = true;
-        return ESP_FAIL;
-    }
-    int status = esp_http_client_get_status_code(evt->client);
-    if (status != 200) {
-        ctx->status = status;
-        ctx->aborted = true;
-        return ESP_FAIL;
-    }
-
-    const uint8_t *p = (const uint8_t *)evt->data;
-    size_t rem = (size_t)evt->data_len;
-    TickType_t full_since = 0;
-    bool waiting = false;
-
-    while (rem > 0) {
-        if (gs_gen(atomic_load_explicit(&s_gen_state, memory_order_acquire)) != ctx->gen) {
-            ctx->aborted = true;
-            return ESP_FAIL;
-        }
-        size_t w = hk_ring_write(&s_ring, p, rem);
-        if (w > 0) {
-            p += w;
-            rem -= w;
-            ctx->written += w;
-            waiting = false;
-            continue;
-        }
-        TickType_t now = xTaskGetTickCount();
-        if (!waiting) {
-            full_since = now;
-            waiting = true;
-        } else if ((now - full_since) >= pdMS_TO_TICKS(HK_TTS_RING_WAIT_MS)) {
-            ESP_LOGW(TAG, "ring stall timeout after %u bytes", (unsigned)ctx->written);
-            ctx->aborted = true;
-            return ESP_FAIL;
-        }
-        vTaskDelay(pdMS_TO_TICKS(HK_TTS_POLL_MS));
-    }
-    return ESP_OK;
+    return gs_gen(atomic_load_explicit(&s_gen_state, memory_order_acquire)) == gen;
 }
 
 static bool perform_tts_http(uint32_t my_gen, const hk_voice_cfg_t *cfg, const char *text)
@@ -236,10 +189,13 @@ static bool perform_tts_http(uint32_t my_gen, const hk_voice_cfg_t *cfg, const c
     char *ssml_buf = NULL;
     char *json_body = NULL;
     esp_http_client_handle_t client = NULL;
+    bool opened = false;
+    bool cancelled = false;
     bool ok = false;
+    const char *provider_name = "off";
 
     if (!url || !auth_hdr) {
-        ESP_LOGE(TAG, "alloc failed for request buffers");
+        ESP_LOGE(TAG, "TTS alloc failed for request buffers");
         goto cleanup;
     }
     url[0] = '\0';
@@ -249,13 +205,13 @@ static bool perform_tts_http(uint32_t my_gen, const hk_voice_cfg_t *cfg, const c
     size_t body_len = 0;
     const char *content_type = "application/json";
     const char *fish_model = NULL;
-    const char *provider_name = "off";
 
     if (cfg->tts_mode == HK_TTS_FISH) {
         provider_name = "fish";
         snprintf(url, HK_TTS_URL_MAX, "https://api.fish.audio/v1/tts");
         json_body = hk_tts_build_fish_body(text, cfg->tts_voice);
         if (!json_body) {
+            ESP_LOGE(TAG, "TTS body build failed (%s)", provider_name);
             goto cleanup;
         }
         body = json_body;
@@ -266,20 +222,24 @@ static bool perform_tts_http(uint32_t my_gen, const hk_voice_cfg_t *cfg, const c
         provider_name = "azure";
         const char *region = cfg->tts_region[0] ? cfg->tts_region : HK_AZURE_DEFAULT_REGION;
         if (!region_chars_ok(region)) {
+            ESP_LOGW(TAG, "TTS invalid region (mode=%d)", (int)cfg->tts_mode);
             goto cleanup;
         }
         int n = snprintf(url, HK_TTS_URL_MAX,
                          "https://%s.tts.speech.microsoft.com/cognitiveservices/v1", region);
         if (n <= 0 || (size_t)n >= HK_TTS_URL_MAX) {
+            ESP_LOGW(TAG, "TTS URL build failed (%s)", provider_name);
             goto cleanup;
         }
         ssml_buf = (char *)hk_psram_alloc(HK_TTS_SSML_MAX);
         if (!ssml_buf) {
+            ESP_LOGE(TAG, "TTS SSML alloc failed (%s)", provider_name);
             goto cleanup;
         }
         const char *voice = cfg->tts_voice[0] ? cfg->tts_voice : HK_AZURE_VOICE_FEMALE;
         body_len = hk_tts_build_azure_ssml(text, voice, ssml_buf, HK_TTS_SSML_MAX);
         if (body_len == 0) {
+            ESP_LOGW(TAG, "TTS SSML build failed (%s)", provider_name);
             goto cleanup;
         }
         body = ssml_buf;
@@ -288,12 +248,14 @@ static bool perform_tts_http(uint32_t my_gen, const hk_voice_cfg_t *cfg, const c
     } else if (cfg->tts_mode == HK_TTS_RELAY) {
         provider_name = "relay";
         if (!hk_voice_url_allowed(cfg->tts_url)) {
+            ESP_LOGW(TAG, "TTS URL rejected (%s)", provider_name);
             goto cleanup;
         }
         snprintf(url, HK_TTS_URL_MAX, "%s", cfg->tts_url);
         const char *model = cfg->tts_model[0] ? cfg->tts_model : HK_RELAY_DEFAULT_MODEL;
         json_body = hk_tts_build_relay_body(text, model, cfg->tts_voice);
         if (!json_body) {
+            ESP_LOGE(TAG, "TTS body build failed (%s)", provider_name);
             goto cleanup;
         }
         body = json_body;
@@ -302,33 +264,27 @@ static bool perform_tts_http(uint32_t my_gen, const hk_voice_cfg_t *cfg, const c
             snprintf(auth_hdr, HK_TTS_AUTH_HDR_MAX, "Bearer %s", cfg->tts_key);
         }
     } else {
+        ESP_LOGW(TAG, "TTS unsupported mode=%d", (int)cfg->tts_mode);
         goto cleanup;
     }
 
-    if (gs_gen(atomic_load_explicit(&s_gen_state, memory_order_acquire)) != my_gen) {
+    if (!is_current_gen(my_gen)) {
+        cancelled = true;
         goto cleanup;
     }
 
-    hk_tts_http_ctx_t ctx = {
-        .gen = my_gen,
-        .status = 0,
-        .written = 0,
-        .aborted = false,
-    };
     esp_http_client_config_t http_cfg = {
         .url = url,
         .method = HTTP_METHOD_POST,
         .timeout_ms = HK_TTS_HTTP_TIMEOUT_MS,
         .buffer_size = 4096,
         .buffer_size_tx = 2048,
-        .event_handler = on_http_event,
-        .user_data = &ctx,
         .crt_bundle_attach = esp_crt_bundle_attach,
         .disable_auto_redirect = true,
     };
     client = esp_http_client_init(&http_cfg);
     if (!client) {
-        ESP_LOGE(TAG, "http init failed (%s)", provider_name);
+        ESP_LOGE(TAG, "TTS http init failed (%s)", provider_name);
         goto cleanup;
     }
 
@@ -353,26 +309,118 @@ static bool perform_tts_http(uint32_t my_gen, const hk_voice_cfg_t *cfg, const c
     secure_zero(auth_hdr, HK_TTS_AUTH_HDR_MAX);
 
     if (herr != ESP_OK) {
-        ESP_LOGE(TAG, "header set failed (%s): %s", provider_name, esp_err_to_name(herr));
-        goto cleanup;
-    }
-    herr = esp_http_client_set_post_field(client, body, (int)body_len);
-    if (herr != ESP_OK) {
-        ESP_LOGE(TAG, "post body set failed (%s): %s", provider_name, esp_err_to_name(herr));
+        ESP_LOGE(TAG, "TTS header set failed (%s): %s", provider_name, esp_err_to_name(herr));
         goto cleanup;
     }
 
-    esp_err_t err = esp_http_client_perform(client);
-    int status = ctx.status ? ctx.status : esp_http_client_get_status_code(client);
-    if (err == ESP_OK && status == 200 && ctx.written > 0 && !ctx.aborted) {
-        ESP_LOGI(TAG, "%s done: %u bytes", provider_name, (unsigned)ctx.written);
-        ok = true;
-    } else if (!ctx.aborted) {
-        ESP_LOGW(TAG, "%s failed: status=%d err=%s bytes=%u",
-                 provider_name, status, esp_err_to_name(err), (unsigned)ctx.written);
+    if (!is_current_gen(my_gen)) {
+        cancelled = true;
+        goto cleanup;
     }
+
+    esp_err_t err = esp_http_client_open(client, (int)body_len);
+    if (err != ESP_OK) {
+        ESP_LOGW(TAG, "TTS open failed (%s): %s", provider_name, esp_err_to_name(err));
+        goto cleanup;
+    }
+    opened = true;
+
+    size_t sent = 0;
+    while (sent < body_len) {
+        if (!is_current_gen(my_gen)) {
+            cancelled = true;
+            goto cleanup;
+        }
+        int w = esp_http_client_write(client, body + sent, (int)(body_len - sent));
+        if (w <= 0) {
+            ESP_LOGW(TAG, "TTS write failed (%s): %d", provider_name, w);
+            goto cleanup;
+        }
+        sent += (size_t)w;
+    }
+
+    if (!is_current_gen(my_gen)) {
+        cancelled = true;
+        goto cleanup;
+    }
+
+    int64_t content_len = esp_http_client_fetch_headers(client);
+    if (content_len < 0) {
+        ESP_LOGW(TAG, "TTS fetch_headers failed (%s): %lld", provider_name, (long long)content_len);
+        goto cleanup;
+    }
+
+    int status = esp_http_client_get_status_code(client);
+    if (status != 200) {
+        ESP_LOGW(TAG, "TTS HTTP status %d (mode=%d)", status, (int)cfg->tts_mode);
+        goto cleanup;
+    }
+
+    size_t total_written = 0;
+    bool wait_started = false;
+    TickType_t full_since = 0;
+
+    for (;;) {
+        if (!is_current_gen(my_gen)) {
+            cancelled = true;
+            goto cleanup;
+        }
+
+        int r = esp_http_client_read(client, (char *)s_http_chunk, HK_TTS_HTTP_CHUNK_BYTES);
+        if (r < 0) {
+            ESP_LOGW(TAG, "TTS read failed (%s): %d (bytes=%u)",
+                     provider_name, r, (unsigned)total_written);
+            goto cleanup;
+        }
+        if (r == 0) {
+            if (esp_http_client_is_complete_data_received(client)) {
+                break;
+            }
+            ESP_LOGW(TAG, "TTS stream ended early (%s): bytes=%u",
+                     provider_name, (unsigned)total_written);
+            goto cleanup;
+        }
+
+        size_t off = 0;
+        size_t rem = (size_t)r;
+        while (rem > 0) {
+            if (!is_current_gen(my_gen)) {
+                cancelled = true;
+                goto cleanup;
+            }
+            size_t w = hk_ring_write(&s_ring, s_http_chunk + off, rem);
+            if (w > 0) {
+                off += w;
+                rem -= w;
+                total_written += w;
+                wait_started = false;
+                continue;
+            }
+            TickType_t now = xTaskGetTickCount();
+            if (!wait_started) {
+                full_since = now;
+                wait_started = true;
+            } else if ((now - full_since) >= pdMS_TO_TICKS(HK_TTS_RING_WAIT_MS)) {
+                ESP_LOGW(TAG, "TTS ring stall timeout (%s): bytes=%u",
+                         provider_name, (unsigned)total_written);
+                goto cleanup;
+            }
+            vTaskDelay(pdMS_TO_TICKS(HK_TTS_POLL_MS));
+        }
+    }
+
+    if (total_written == 0) {
+        ESP_LOGW(TAG, "TTS empty response (%s)", provider_name);
+        goto cleanup;
+    }
+
+    ESP_LOGI(TAG, "%s done: %u bytes", provider_name, (unsigned)total_written);
+    ok = true;
 
 cleanup:
+    if (opened && client) {
+        esp_http_client_close(client);
+    }
     if (client) {
         esp_http_client_cleanup(client);
     }
@@ -389,34 +437,28 @@ cleanup:
     if (url) {
         hk_psram_free(url);
     }
+    (void)cancelled;
     return ok;
 }
 
 /* Single persistent worker task, never deleted (deleting a task created with
- * MALLOC_CAP_SPIRAM can require internal RAM). */
+ * MALLOC_CAP_SPIRAM can require internal RAM). All worker buffers are
+ * pre-allocated in ensure_resources() before this task is created. */
 static void tts_worker_task(void *arg)
 {
     (void)arg;
-    char *work_text = (char *)hk_psram_alloc(HK_TTS_MAX_TEXT_BYTES + 1);
-    hk_voice_cfg_t *cfg = (hk_voice_cfg_t *)hk_psram_alloc(sizeof(*cfg));
-    if (!work_text || !cfg) {
-        ESP_LOGE(TAG, "worker buffer alloc failed");
-        hk_psram_free(work_text);
-        hk_psram_free(cfg);
-        vTaskSuspend(NULL);
-        return;
-    }
-
     uint32_t last_gen = 0;
+
     for (;;) {
         ulTaskNotifyTake(pdTRUE, portMAX_DELAY);
         uint32_t my_gen = 0;
 
-        if (xSemaphoreTake(s_req_lock, portMAX_DELAY) == pdTRUE) {
-            my_gen = s_req_gen_slot;
-            memcpy(work_text, s_req_text, HK_TTS_MAX_TEXT_BYTES + 1);
-            xSemaphoreGive(s_req_lock);
+        if (xSemaphoreTake(s_req_lock, portMAX_DELAY) != pdTRUE) {
+            continue;
         }
+        my_gen = s_req_gen_slot;
+        memcpy(s_work_text, s_req_text, HK_TTS_MAX_TEXT_BYTES + 1);
+        xSemaphoreGive(s_req_lock);
 
         uint32_t gs = atomic_load_explicit(&s_gen_state, memory_order_acquire);
         if (my_gen == 0 || my_gen == last_gen ||
@@ -425,9 +467,9 @@ static void tts_worker_task(void *arg)
         }
         last_gen = my_gen;
 
-        hk_voice_config_get(cfg);
-        if (!cfg_ready_for_tts(cfg) || work_text[0] == '\0') {
-            secure_zero(cfg, sizeof(*cfg));
+        hk_voice_config_get(s_work_cfg);
+        if (!cfg_ready_for_tts(s_work_cfg) || s_work_text[0] == '\0') {
+            secure_zero(s_work_cfg, sizeof(*s_work_cfg));
             set_state_if_gen(my_gen, MUSE_TTS_FAILED);
             continue;
         }
@@ -437,11 +479,44 @@ static void tts_worker_task(void *arg)
         hk_ring_reset(&s_ring);
         atomic_store_explicit(&s_ring_gen, my_gen, memory_order_release);
 
-        bool ok = perform_tts_http(my_gen, cfg, work_text);
-        secure_zero(cfg, sizeof(*cfg));
-        secure_zero(work_text, HK_TTS_MAX_TEXT_BYTES + 1);
+        bool ok = perform_tts_http(my_gen, s_work_cfg, s_work_text);
+        secure_zero(s_work_cfg, sizeof(*s_work_cfg));
+        secure_zero(s_work_text, HK_TTS_MAX_TEXT_BYTES + 1);
 
         set_state_if_gen(my_gen, ok ? MUSE_TTS_DONE : MUSE_TTS_FAILED);
+    }
+}
+
+static void release_unstarted_resources(void)
+{
+    if (s_worker) {
+        return;
+    }
+    if (s_http_chunk) {
+        hk_psram_free(s_http_chunk);
+        s_http_chunk = NULL;
+    }
+    if (s_work_cfg) {
+        secure_zero(s_work_cfg, sizeof(*s_work_cfg));
+        hk_psram_free(s_work_cfg);
+        s_work_cfg = NULL;
+    }
+    if (s_work_text) {
+        hk_psram_free(s_work_text);
+        s_work_text = NULL;
+    }
+    if (s_req_lock) {
+        vSemaphoreDelete(s_req_lock);
+        s_req_lock = NULL;
+    }
+    if (s_req_text) {
+        hk_psram_free(s_req_text);
+        s_req_text = NULL;
+    }
+    if (s_ring_storage) {
+        hk_ring_init(&s_ring, NULL, 0);
+        hk_psram_free(s_ring_storage);
+        s_ring_storage = NULL;
     }
 }
 #endif
@@ -458,6 +533,9 @@ static bool ensure_resources(void)
     if (!s_req_text) {
         s_req_text = (char *)hk_psram_alloc(HK_TTS_MAX_TEXT_BYTES + 1);
         if (!s_req_text) {
+#ifndef HK_HOST_TEST
+            release_unstarted_resources();
+#endif
             return false;
         }
         s_req_text[0] = '\0';
@@ -466,14 +544,39 @@ static bool ensure_resources(void)
     if (!s_req_lock) {
         s_req_lock = xSemaphoreCreateMutex();
         if (!s_req_lock) {
+            release_unstarted_resources();
+            return false;
+        }
+    }
+    if (!s_work_text) {
+        s_work_text = (char *)hk_psram_alloc(HK_TTS_MAX_TEXT_BYTES + 1);
+        if (!s_work_text) {
+            release_unstarted_resources();
+            return false;
+        }
+        s_work_text[0] = '\0';
+    }
+    if (!s_work_cfg) {
+        s_work_cfg = (hk_voice_cfg_t *)hk_psram_alloc(sizeof(*s_work_cfg));
+        if (!s_work_cfg) {
+            release_unstarted_resources();
+            return false;
+        }
+        memset(s_work_cfg, 0, sizeof(*s_work_cfg));
+    }
+    if (!s_http_chunk) {
+        s_http_chunk = (uint8_t *)hk_psram_alloc(HK_TTS_HTTP_CHUNK_BYTES);
+        if (!s_http_chunk) {
+            release_unstarted_resources();
             return false;
         }
     }
     if (!s_worker) {
         if (xTaskCreateWithCaps(tts_worker_task, "hk_tts", HK_TTS_TASK_STACK,
                                 NULL, HK_TTS_TASK_PRIORITY, &s_worker,
-                                MALLOC_CAP_SPIRAM) != pdPASS) {
+                                MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT) != pdPASS) {
             s_worker = NULL;
+            release_unstarted_resources();
             return false;
         }
     }
@@ -523,11 +626,13 @@ static bool hk_tts_start(const char *text)
     uint32_t gen = next_gen(gs_gen(cur));
 
 #ifndef HK_HOST_TEST
-    if (xSemaphoreTake(s_req_lock, portMAX_DELAY) == pdTRUE) {
-        memcpy(s_req_text, clean, clean_len + 1);
-        s_req_gen_slot = gen;
-        xSemaphoreGive(s_req_lock);
+    if (xSemaphoreTake(s_req_lock, portMAX_DELAY) != pdTRUE) {
+        hk_psram_free(clean);
+        return false;
     }
+    memcpy(s_req_text, clean, clean_len + 1);
+    s_req_gen_slot = gen;
+    xSemaphoreGive(s_req_lock);
     hk_psram_free(clean);
     atomic_store_explicit(&s_gen_state, pack_gs(gen, MUSE_TTS_RUNNING), memory_order_release);
     xTaskNotifyGive(s_worker);

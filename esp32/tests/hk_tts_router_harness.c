@@ -321,7 +321,8 @@ static void test_router_state_machine(void)
     hk_tts_host_finish_req(g1, true);
     assert(p->state() == MUSE_TTS_DONE);
     assert(p->read(buf, sizeof(buf)) == 5);
-    assert(memcmp(buf, (uint8_t[]){0x50, 0x00, 0x01, 0x02, 0x03}, 5) == 0);
+    static const uint8_t exp2[5] = {0x50, 0x00, 0x01, 0x02, 0x03};
+    assert(memcmp(buf, exp2, sizeof(exp2)) == 0);
     assert(p->read(buf, sizeof(buf)) == 0);
 
     /* Stale generation must be unable to write or overwrite state after cancel/start. */

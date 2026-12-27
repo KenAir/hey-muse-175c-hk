@@ -46,7 +46,8 @@ size_t hk_tts_build_azure_ssml(const char *text, const char *voice_name, char *o
 char *hk_tts_build_relay_body(const char *text, const char *model, const char *voice);
 
 /* Lock-free SPSC byte ring buffer using C11 acquire/release atomics.
- * Usable capacity is (cap - 1) bytes when cap >= 2. */
+ * Usable capacity is (cap - 1) bytes when cap >= 2.
+ * hk_ring_write() is single-producer only; hk_ring_read() is single-consumer only. */
 typedef struct {
     uint8_t *buf;
     size_t cap;
@@ -55,9 +56,17 @@ typedef struct {
 } hk_ring_t;
 
 void hk_ring_init(hk_ring_t *r, uint8_t *storage, size_t cap);
+
+/* Resets head/tail to 0. Caller MUST ensure both producer and consumer are
+ * quiesced (no concurrent hk_ring_write() or hk_ring_read(); hk_tts_router.c
+ * enforces this via s_ring_gen). */
 void hk_ring_reset(hk_ring_t *r);
+
 size_t hk_ring_write(hk_ring_t *r, const uint8_t *data, size_t len);
 size_t hk_ring_read(hk_ring_t *r, uint8_t *out, size_t len);
+
+/* Returns an advisory snapshot of readable bytes. Exact only when quiesced or
+ * as a lower bound from the single consumer while the producer may advance. */
 size_t hk_ring_avail(const hk_ring_t *r);
 
 #ifdef __cplusplus
