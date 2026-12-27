@@ -210,7 +210,7 @@ class UpstreamHookContracts(unittest.TestCase):
         rec_fn = _between(session, "static bool record_ext_stt(void)",
                           "\nstatic std::mutex s_local_lock;")
         local_sec = _between(session, "static std::mutex s_local_lock;",
-                             "\nstatic void on_event(cJSON *line)")
+                             "\n/* ---- Turn: speech ---- */")
         cmd_local_case = _between(session, "    case CMD_LOCAL_SPEAK:", "    case CMD_OPTION:")
         incoming_and_speak = _between(session, 'extern "C" bool muse_chat_incoming(void)',
                                       '\nextern "C" muse_chat_ev_t muse_chat_turn_event(')
@@ -287,8 +287,7 @@ static bool turn_start(uint32_t gen, bool typed) {
     s_turn = turn_t{}; s_turn.gen = gen; s_turn.tts_msg = -1; return true;
 }
 static bool turn_chat(void) { return true; }
-static const char *muse_chat_node_id(void) { return "node-1"; }
-static bool muse_chat_node_field(char *out, size_t cap, const char *id) { strlcpy(out, id, cap); return true; }
+const char *muse_chat_node_id(void) { return "node-1"; }
 static bool open_note(void) { s_note_opens++; return true; }
 static void disconnect(const char *why) { (void)why; }
 static int64_t open_stream(int kind, const char *verb, const char *path, const char *ct,

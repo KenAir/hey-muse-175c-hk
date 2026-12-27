@@ -225,7 +225,7 @@ static void test_url_allowlist_and_tokens(void)
     assert(!hk_voice_token_safe("line1\nline2", HK_KEY_MAX));
     assert(!hk_voice_token_safe("tab\there", HK_KEY_MAX));
     assert(!hk_voice_token_safe("ctrl\x01char", HK_KEY_MAX));
-    assert(!hk_voice_token_safe("del\x7fchar", HK_KEY_MAX));
+    assert(!hk_voice_token_safe("del\x7f" "char", HK_KEY_MAX));
 }
 
 static void test_console_commands_and_status(void)

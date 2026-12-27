@@ -3193,103 +3193,6 @@ static void incoming_play(uint32_t gen)
     }
 }
 
-/* Moves mic audio into an optional muse_stt.h provider; on release, finishes
- * the recording and waits for poll_ext_stt() to hand the transcript to chat. */
-static bool record_ext_stt(void)
-{
-    const muse_stt_provider_t *stt = ext_stt_provider();
-    if (!stt) {
-        s_turn.ext_stt = false;
-        turn_fail("DIDN'T CATCH THAT");
-        return true;
-    }
-    static int16_t in[MIC_RATE / 50];
-    for (;;) {
-        if (!note_goes_on()) {
-            return true;
-        }
-        size_t left = s_turn.pcm_bytes < EXT_STT_MAX_BYTES ? EXT_STT_MAX_BYTES - s_turn.pcm_bytes : 0;
-        size_t want = sizeof(in) < left ? sizeof(in) : left;
-        want &= ~(size_t)1;
-        size_t got = want ? xStreamBufferReceive(s_in, in, want, 0) : 0;
-        if (!got) {
-            break;
-        }
-        if (!note_goes_on()) {
-            return true;
-        }
-        stt->audio(in, got / sizeof(int16_t));
-        s_turn.pcm_bytes += got;
-    }
-    if (!s_turn.end_requested && s_turn.pcm_bytes < EXT_STT_MAX_BYTES) {
-        return true;
-    }
-    if (!note_goes_on()) {
-        return true;
-    }
-    mark(M_RELEASE);
-    double secs = (double)s_turn.pcm_bytes / (MIC_RATE * 2);
-    if (secs < 0.3) {
-        turn_fail("DIDN'T CATCH THAT");
-        return true;
-    }
-    if (!stt->finish()) {
-        turn_fail("DIDN'T CATCH THAT");
-        return true;
-    }
-    s_turn.end_sent = true;
-    s_turn.end_sent_us = now_us();
-    s_turn.phase = P_WAIT_FINAL;
-    ESP_LOGI(TAG, "ext STT: finished %.2fs of speech", secs);
-    return true;
-}
-
-static std::mutex s_local_lock;
-static char *s_local_text = nullptr;
-static std::atomic<bool> s_local_pending{false};
-
-/* Plays a queued local TTS utterance without opening or requiring the VM link.
- * Takes ownership of `text` and frees it before returning. */
-static void local_speak_play(uint32_t gen, char *text)
-{
-    uint8_t *chunk = s_turn.chunk, *mp3 = s_turn.mp3, *note = s_turn.note;
-    char *texts = s_turn.texts;
-    for (int i = 0; i < s_turn.nheld; i++) {
-        cJSON_Delete(s_turn.held[i]);
-    }
-    s_turn = turn_t{};
-    s_turn.chunk = chunk;
-    s_turn.mp3 = mp3;
-    s_turn.note = note;
-    s_turn.texts = texts;
-    s_turn.gen = gen;
-    s_turn.tts_msg = -1;
-    s_turn.local_speak = true;
-    s_turn.phase = P_WAIT_REPLY;
-    s_turn.chat_posted = s_turn.acked = true;
-    memset(s_marks, 0, sizeof(s_marks));
-    s_reply_shown[0] = '\0';
-    int64_t t = now_us();
-    s_turn.start_us = s_turn.chat_us = s_turn.last_event_us = s_turn.last_content_us = t;
-    if (!s_turn.texts) {
-        free(text);
-        turn_fail("OUT OF MEMORY");
-        return;
-    }
-    if (!text || !text[0]) {
-        free(text);
-        turn_fail("");
-        return;
-    }
-    s_turn.nmsgs = 1;
-    s_turn.msgs[0] = msg_t{};
-    strlcpy(s_turn.msgs[0].id, "local-speak", sizeof(s_turn.msgs[0].id));
-    s_turn.msgs[0].done = true;
-    s_turn.msgs[0].tts = TTS_QUEUED;
-    add_reply_text(0, text);
-    free(text);
-}
-
 static void on_event(cJSON *line)
 {
     if (strcmp(cJSON_GetStringValue(cJSON_GetObjectItem(line, "type")) ?: "", "event") != 0) {
@@ -3525,6 +3428,103 @@ static void on_chat_ack(stream_t *s)
                                        "Answer sent. Selection could not be saved.");
     }
     emit(MUSE_CHAT_EV_SENT, nullptr);
+}
+
+/* Moves mic audio into an optional muse_stt.h provider; on release, finishes
+ * the recording and waits for poll_ext_stt() to hand the transcript to chat. */
+static bool record_ext_stt(void)
+{
+    const muse_stt_provider_t *stt = ext_stt_provider();
+    if (!stt) {
+        s_turn.ext_stt = false;
+        turn_fail("DIDN'T CATCH THAT");
+        return true;
+    }
+    static int16_t in[MIC_RATE / 50];
+    for (;;) {
+        if (!note_goes_on()) {
+            return true;
+        }
+        size_t left = s_turn.pcm_bytes < EXT_STT_MAX_BYTES ? EXT_STT_MAX_BYTES - s_turn.pcm_bytes : 0;
+        size_t want = sizeof(in) < left ? sizeof(in) : left;
+        want &= ~(size_t)1;
+        size_t got = want ? xStreamBufferReceive(s_in, in, want, 0) : 0;
+        if (!got) {
+            break;
+        }
+        if (!note_goes_on()) {
+            return true;
+        }
+        stt->audio(in, got / sizeof(int16_t));
+        s_turn.pcm_bytes += got;
+    }
+    if (!s_turn.end_requested && s_turn.pcm_bytes < EXT_STT_MAX_BYTES) {
+        return true;
+    }
+    if (!note_goes_on()) {
+        return true;
+    }
+    mark(M_RELEASE);
+    double secs = (double)s_turn.pcm_bytes / (MIC_RATE * 2);
+    if (secs < 0.3) {
+        turn_fail("DIDN'T CATCH THAT");
+        return true;
+    }
+    if (!stt->finish()) {
+        turn_fail("DIDN'T CATCH THAT");
+        return true;
+    }
+    s_turn.end_sent = true;
+    s_turn.end_sent_us = now_us();
+    s_turn.phase = P_WAIT_FINAL;
+    ESP_LOGI(TAG, "ext STT: finished %.2fs of speech", secs);
+    return true;
+}
+
+static std::mutex s_local_lock;
+static char *s_local_text = nullptr;
+static std::atomic<bool> s_local_pending{false};
+
+/* Plays a queued local TTS utterance without opening or requiring the VM link.
+ * Takes ownership of `text` and frees it before returning. */
+static void local_speak_play(uint32_t gen, char *text)
+{
+    uint8_t *chunk = s_turn.chunk, *mp3 = s_turn.mp3, *note = s_turn.note;
+    char *texts = s_turn.texts;
+    for (int i = 0; i < s_turn.nheld; i++) {
+        cJSON_Delete(s_turn.held[i]);
+    }
+    s_turn = turn_t{};
+    s_turn.chunk = chunk;
+    s_turn.mp3 = mp3;
+    s_turn.note = note;
+    s_turn.texts = texts;
+    s_turn.gen = gen;
+    s_turn.tts_msg = -1;
+    s_turn.local_speak = true;
+    s_turn.phase = P_WAIT_REPLY;
+    s_turn.chat_posted = s_turn.acked = true;
+    memset(s_marks, 0, sizeof(s_marks));
+    s_reply_shown[0] = '\0';
+    int64_t t = now_us();
+    s_turn.start_us = s_turn.chat_us = s_turn.last_event_us = s_turn.last_content_us = t;
+    if (!s_turn.texts) {
+        free(text);
+        turn_fail("OUT OF MEMORY");
+        return;
+    }
+    if (!text || !text[0]) {
+        free(text);
+        turn_fail("");
+        return;
+    }
+    s_turn.nmsgs = 1;
+    s_turn.msgs[0] = msg_t{};
+    strlcpy(s_turn.msgs[0].id, "local-speak", sizeof(s_turn.msgs[0].id));
+    s_turn.msgs[0].done = true;
+    s_turn.msgs[0].tts = TTS_QUEUED;
+    add_reply_text(0, text);
+    free(text);
 }
 
 /* ---- Turn: speech ---- */

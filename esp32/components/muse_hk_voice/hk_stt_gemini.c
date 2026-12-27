@@ -106,10 +106,12 @@ static uint32_t next_gen(uint32_t cur)
     return g == 0 ? 1U : g;
 }
 
+#ifndef HK_HOST_TEST
 static bool is_current_gen(uint32_t gen)
 {
     return gs_gen(atomic_load_explicit(&s_gen_state, memory_order_acquire)) == gen;
 }
+#endif
 
 static bool set_state_if_gen(uint32_t my_gen, muse_stt_state_t new_st)
 {
