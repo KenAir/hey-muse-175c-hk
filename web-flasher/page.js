@@ -41,6 +41,16 @@ import {
 import { encodeMspix01, quantizeFrame, removeWhiteBackground } from "./avatar-pack.js";
 import { compilePetPack } from "./avatar-pets.js";
 import { AvatarUploadSession } from "./avatar-upload.js";
+import {
+  TRANSIT_SLOTS_PER_PROFILE,
+  TransitConfigSession,
+  defaultTransitConfig,
+  emptySlot,
+  findNearbyStops,
+  loadTransitIndex,
+  resolveMtrDirection,
+  searchBusRoutes,
+} from "./transit-config.js";
 
 // The whole session's log, for the Save log button: ESP Web Tools'
 // and esptool-js's console output, the install's states, the version
@@ -88,7 +98,7 @@ const tokenInput = $("token");
 const allPorts = $("all-ports");
 const pacing = "SerialPort" in window ? installPacedSerial(SerialPort) : null;
 // Without Web Serial the token, voice, settings and avatar buttons stay off: these notes say why.
-for (const id of ["token-unsupported", "voice-unsupported", "settings-unsupported", "avatar-unsupported"]) {
+for (const id of ["token-unsupported", "voice-unsupported", "settings-unsupported", "avatar-unsupported", "transit-unsupported"]) {
   const note = $(id);   // absent from an older cached index.html
   if (!note || pacing) continue;
   note.dataset.i18n = window.isSecureContext === false ? "install.notAllowed" : "install.unsupported";
@@ -328,6 +338,8 @@ let activeVoiceSession = null;
 let avatarRunning = false;
 let activeAvatarSession = null;
 let avatarPack = null;
+let transitRunning = false;
+let activeTransitSession = null;
 // Sends the token over `port`, the one picked for this send and no other,
 // saying how it goes in statusEl. `says` gives what to say while sending,
 // once the gadget stored it and on a failure (the install step names the
@@ -911,7 +923,7 @@ const renderSettings = () => {
   // read-back and token send follow the dialog). installRun also covers a dialog whose port
   // skipped the picker hook.
   const installing = portHolds.size > 0 || Boolean(installRun);
-  const busyOther = tokenSending || voiceRunning || avatarRunning;
+  const busyOther = tokenSending || voiceRunning || avatarRunning || transitRunning;
   $("settings-connect").textContent = t(online ? "settings.disconnect" : "settings.connect");
   $("settings-connect").disabled =
     settingsBusy || !pacing || Boolean(settingsClosing) || versionReading || busyOther || installing;
@@ -945,14 +957,19 @@ const renderSettings = () => {
   if ($("avatar-install")) $("avatar-install").disabled = usbBlocked || !avatarPack;
   if ($("avatar-restore")) $("avatar-restore").disabled = usbBlocked;
   if ($("avatar-download")) $("avatar-download").disabled = !avatarPack;
+  for (const id of ["transit-read", "transit-write", "transit-speak", "transit-reset"]) {
+    if ($(id)) $(id).disabled = usbBlocked;
+  }
   for (const id of ["avatar-pet", "avatar-hat", "avatar-wear", "avatar-palette", "avatar-file",
     "avatar-profile", "avatar-colors", "avatar-fit", "avatar-remove-white", "avatar-dither",
     "avatar-tab-pet", "avatar-tab-upload"]) {
     if ($(id)) $(id).disabled = avatarRunning;
   }
-  $("settings-holds-port").hidden = $("settings-holds-token").hidden = !holding && !voiceRunning && !avatarRunning;
-  if ($("settings-holds-voice")) $("settings-holds-voice").hidden = !holding && !avatarRunning;
-  if ($("settings-holds-avatar")) $("settings-holds-avatar").hidden = !holding && !voiceRunning;
+  $("settings-holds-port").hidden = $("settings-holds-token").hidden =
+    !holding && !voiceRunning && !avatarRunning && !transitRunning;
+  if ($("settings-holds-voice")) $("settings-holds-voice").hidden = !holding && !avatarRunning && !transitRunning;
+  if ($("settings-holds-avatar")) $("settings-holds-avatar").hidden = !holding && !voiceRunning && !transitRunning;
+  if ($("settings-holds-transit")) $("settings-holds-transit").hidden = !holding && !voiceRunning && !avatarRunning;
   $("settings-reload").hidden = !online;
   $("settings-reload").disabled = settingsBusy;
   $("settings-form").hidden = !confirmed;
@@ -1683,7 +1700,7 @@ const switchAvatarMode = (nextMode) => {
 };
 const runAvatarTask = async (fn, startMsg) => {
   const portBlocked = () =>
-    Boolean(settings || settingsClosing || tokenSending || versionReading || voiceRunning || portHolds.size > 0 || installRun);
+    Boolean(settings || settingsClosing || tokenSending || versionReading || voiceRunning || transitRunning || portHolds.size > 0 || installRun);
   if (avatarRunning || portBlocked()) return;
   const statusEl = $("avatar-status");
   avatarRunning = true;
@@ -1818,6 +1835,387 @@ if ($("step-avatar")) {
 }
 redraws.push(renderAvatarPackInfo);
 
+// ---- Step 6: Hong Kong Real-Time Transit (KMB / Citybus / MTR) ----
+let transitCfg = defaultTransitConfig();
+let transitSelectedLocal = 0; // 0..3 inside active profile
+let transitIndex = null;
+let transitBusMatches = [];
+let transitTab = "bus";
+
+const transitGlobalIdx = () => transitCfg.profile * TRANSIT_SLOTS_PER_PROFILE + transitSelectedLocal;
+
+const formatSlotSummary = (s) => {
+  if (!s || s.op === "empty") return t("transit.slotEmpty");
+  const opLabel = s.op === "kmb" ? "九巴" : s.op === "ctb" ? "城巴" : "港鐵";
+  const mtrLine = s.op === "mtr" ? transitIndex?.mtr?.find((m) => m.code === s.route) : null;
+  const rt = mtrLine ? mtrLine.name : s.route;
+  const dest = s.dest_name ? ` → ${s.dest_name}` : "";
+  return `${opLabel} ${rt} · ${s.stop_name || s.stop_id}${dest}`;
+};
+
+const renderTransitSlots = () => {
+  const host = $("transit-slots");
+  if (!host) return;
+  if ($("transit-prof-0")) {
+    $("transit-prof-0").setAttribute("aria-pressed", String(transitCfg.profile === 0));
+    $("transit-prof-0").className = transitCfg.profile === 0 ? "button small" : "button secondary small";
+  }
+  if ($("transit-prof-1")) {
+    $("transit-prof-1").setAttribute("aria-pressed", String(transitCfg.profile === 1));
+    $("transit-prof-1").className = transitCfg.profile === 1 ? "button small" : "button secondary small";
+  }
+  const base = transitCfg.profile * TRANSIT_SLOTS_PER_PROFILE;
+  const cards = [];
+  for (let i = 0; i < TRANSIT_SLOTS_PER_PROFILE; i++) {
+    const s = transitCfg.slots[base + i] || emptySlot();
+    const btn = document.createElement("button");
+    btn.type = "button";
+    btn.className = `transit-slot${i === transitSelectedLocal ? " selected" : ""}`;
+    btn.addEventListener("click", () => {
+      transitSelectedLocal = i;
+      renderTransitSlots();
+    });
+
+    const head = document.createElement("div");
+    head.className = "transit-slot-head";
+    const num = document.createElement("span");
+    num.className = "transit-slot-sub";
+    num.textContent = t("transit.slotBadge", { n: i + 1 });
+    const badge = document.createElement("span");
+    badge.className = `transit-badge${s.op !== "empty" ? ` ${s.op}` : ""}`;
+    badge.textContent = s.op === "empty" ? "--" : `${s.op.toUpperCase()} ${s.route}`;
+    head.append(num, badge);
+
+    const title = document.createElement("div");
+    title.className = "transit-slot-title";
+    title.textContent = s.op === "empty" ? t("transit.slotEmpty") : (s.stop_name || s.stop_id);
+
+    const sub = document.createElement("div");
+    sub.className = "transit-slot-sub";
+    sub.textContent = s.op === "empty" ? "" : (s.dest_name ? `→ ${s.dest_name}` : s.dir);
+
+    btn.append(head, title, sub);
+    cards.push(btn);
+  }
+  host.replaceChildren(...cards);
+};
+
+const populateBusStops = () => {
+  const routeSel = $("transit-bus-route");
+  const stopSel = $("transit-bus-stop");
+  if (!routeSel || !stopSel || !transitIndex) return;
+  const idx = Number(routeSel.value);
+  const match = transitBusMatches[idx];
+  if (!match) {
+    stopSel.replaceChildren();
+    return;
+  }
+  const opts = match.stops.map((sid, i) => {
+    const opt = document.createElement("option");
+    opt.value = sid;
+    const name = transitIndex.stops[sid]?.[0] || sid;
+    opt.textContent = `${i + 1}. ${name}`;
+    return opt;
+  });
+  stopSel.replaceChildren(...opts);
+};
+
+const refreshBusSearch = () => {
+  const routeSel = $("transit-bus-route");
+  if (!routeSel || !transitIndex) return;
+  const op = $("transit-bus-op")?.value || "all";
+  const query = $("transit-bus-query")?.value || "";
+  transitBusMatches = searchBusRoutes(transitIndex, { op, query, limit: 50 });
+  if (!transitBusMatches.length) {
+    const opt = document.createElement("option");
+    opt.value = "";
+    opt.textContent = t("transit.noBusMatches");
+    routeSel.replaceChildren(opt);
+    $("transit-bus-stop")?.replaceChildren();
+    return;
+  }
+  const opts = transitBusMatches.map((m, idx) => {
+    const opt = document.createElement("option");
+    opt.value = String(idx);
+    const opName = m.op === "kmb" ? "九巴" : "城巴";
+    opt.textContent = `${opName} ${m.route} (${m.origTc} → ${m.destTc})`;
+    return opt;
+  });
+  routeSel.replaceChildren(...opts);
+  populateBusStops();
+};
+
+const populateMtrStations = () => {
+  const lineSel = $("transit-mtr-line");
+  const origSel = $("transit-mtr-orig");
+  const destSel = $("transit-mtr-dest");
+  if (!lineSel || !origSel || !destSel || !transitIndex) return;
+  const line = transitIndex.mtr.find((m) => m.code === lineSel.value) || transitIndex.mtr[0];
+  if (!line) return;
+  const makeOpts = (stations) => stations.map(([code, name]) => {
+    const opt = document.createElement("option");
+    opt.value = code;
+    opt.textContent = `${name} (${code})`;
+    return opt;
+  });
+  origSel.replaceChildren(...makeOpts(line.stations));
+  destSel.replaceChildren(...makeOpts(line.stations));
+  if (line.stations.length > 1) {
+    destSel.selectedIndex = line.stations.length - 1;
+  }
+};
+
+const ensureTransitIndex = async () => {
+  if (transitIndex) return transitIndex;
+  const statusEl = $("transit-status");
+  if (statusEl) showStatus(statusEl, message("transit.indexLoading"));
+  transitIndex = await loadTransitIndex();
+  const lineSel = $("transit-mtr-line");
+  if (lineSel && !lineSel.options.length) {
+    const opts = transitIndex.mtr.map((m) => {
+      const opt = document.createElement("option");
+      opt.value = m.code;
+      opt.textContent = `${m.name} (${m.code})`;
+      return opt;
+    });
+    lineSel.replaceChildren(...opts);
+    populateMtrStations();
+  }
+  refreshBusSearch();
+  if (statusEl) {
+    showStatus(statusEl, message("transit.indexReady", {
+      routes: transitIndex.routes.length,
+      stops: Object.keys(transitIndex.stops).length,
+    }), "ok");
+  }
+  return transitIndex;
+};
+
+const assignSlotAndNotify = (slot) => {
+  const g = transitGlobalIdx();
+  transitCfg.slots[g] = slot;
+  renderTransitSlots();
+  const statusEl = $("transit-status");
+  if (statusEl) {
+    showStatus(statusEl, message("transit.slotFilled", {
+      n: transitSelectedLocal + 1,
+      summary: formatSlotSummary(slot),
+    }), "ok");
+  }
+};
+
+const switchTransitTab = async (tab) => {
+  transitTab = tab;
+  const pairs = [
+    ["bus", "transit-tab-bus", "transit-panel-bus"],
+    ["mtr", "transit-tab-mtr", "transit-panel-mtr"],
+    ["nearby", "transit-tab-nearby", "transit-panel-nearby"],
+  ];
+  for (const [name, btnId, panelId] of pairs) {
+    const active = name === tab;
+    const btn = $(btnId);
+    if (btn) {
+      btn.setAttribute("aria-selected", String(active));
+      btn.className = active ? "button small" : "button secondary small";
+    }
+    if ($(panelId)) $(panelId).hidden = !active;
+  }
+  try {
+    await ensureTransitIndex();
+  } catch (e) {
+    if ($("transit-status")) {
+      showStatus($("transit-status"), e instanceof LocalizedError ? e : message("transit.error.indexLoad"), "error");
+    }
+  }
+};
+
+const renderNearbyResults = (stops) => {
+  const list = $("transit-nearby-list");
+  if (!list) return;
+  const nodes = stops.map((st) => {
+    const card = document.createElement("div");
+    card.className = "transit-nearby-card";
+    const head = document.createElement("div");
+    head.className = "transit-nearby-head";
+    const nameEl = document.createElement("span");
+    const prefix = st.kind === "mtr" ? "🚇 港鐵・" : (st.op === "kmb" ? "🚌 九巴・" : "🚌 城巴・");
+    nameEl.textContent = `${prefix}${st.name}`;
+    const distEl = document.createElement("span");
+    distEl.className = "note";
+    distEl.textContent = `${st.distanceM}m`;
+    head.append(nameEl, distEl);
+
+    const chips = document.createElement("div");
+    chips.className = "transit-chips";
+    for (const opt of st.options) {
+      const chip = document.createElement("button");
+      chip.type = "button";
+      chip.className = "transit-chip";
+      const mtrLine = opt.op === "mtr" ? transitIndex?.mtr?.find((m) => m.code === opt.route) : null;
+      const rt = mtrLine ? mtrLine.name : opt.route;
+      chip.textContent = `${rt} → ${opt.dest_name}`;
+      chip.addEventListener("click", () => assignSlotAndNotify(opt));
+      chips.append(chip);
+    }
+    card.append(head, chips);
+    return card;
+  });
+  list.replaceChildren(...nodes);
+};
+
+const runNearbySearch = async () => {
+  const nearbyStatus = $("transit-nearby-status");
+  if (!("geolocation" in navigator)) {
+    if (nearbyStatus) showStatus(nearbyStatus, message("transit.nearbyUnsupported"), "error");
+    return;
+  }
+  let idx;
+  try {
+    idx = await ensureTransitIndex();
+  } catch (e) {
+    if (nearbyStatus) showStatus(nearbyStatus, e instanceof LocalizedError ? e : message("transit.error.indexLoad"), "error");
+    return;
+  }
+  const radius = Number($("transit-nearby-radius")?.value || 500);
+  if (nearbyStatus) showStatus(nearbyStatus, message("transit.nearbyLocating"));
+  navigator.geolocation.getCurrentPosition(
+    (pos) => {
+      const { latitude, longitude, accuracy } = pos.coords;
+      const found = findNearbyStops(idx, latitude, longitude, { radiusMeters: radius, limit: 15 });
+      renderNearbyResults(found);
+      if (!found.length) {
+        if (nearbyStatus) showStatus(nearbyStatus, message("transit.nearbyNone", { radius }), "error");
+      } else if (accuracy > 500) {
+        if (nearbyStatus) showStatus(nearbyStatus, message("transit.nearbyFoundLowAcc", { count: found.length, acc: Math.round(accuracy) }), "error");
+      } else {
+        if (nearbyStatus) showStatus(nearbyStatus, message("transit.nearbyFound", { count: found.length, radius, acc: Math.round(accuracy) }), "ok");
+      }
+    },
+    (err) => {
+      if (nearbyStatus) showStatus(nearbyStatus, message("transit.nearbyDenied", { reason: err?.message || "denied" }), "error");
+    },
+    { enableHighAccuracy: true, timeout: 10000, maximumAge: 30000 },
+  );
+};
+
+const runTransitTask = async (fn, startMsg) => {
+  const portBlocked = () =>
+    Boolean(settings || settingsClosing || tokenSending || versionReading || voiceRunning || avatarRunning || portHolds.size > 0 || installRun);
+  if (transitRunning || portBlocked()) return;
+  const statusEl = $("transit-status");
+  transitRunning = true;
+  renderSettings();
+  let port = null;
+  let session = null;
+  let closeError = null;
+  try {
+    port = await askForPort(statusEl);
+    if (!port || portBlocked()) return;
+    showStatus(statusEl, message(startMsg));
+    session = new TransitConfigSession(port, { onLog: (line) => log.add("transit", line) });
+    activeTransitSession = session;
+    await session.open();
+    await fn(session, statusEl);
+  } catch (e) {
+    log.add("transit", `error: ${e?.message ?? e}`);
+    showStatus(statusEl, e instanceof LocalizedError ? e : message("settings.talkFailed"), "error");
+  } finally {
+    if (session) {
+      try {
+        await session.close();
+      } catch (e) {
+        closeError = e;
+        log.add("transit", `close failed: ${e?.message ?? e}`);
+        const done = session.writing.then(() => session.reading ?? undefined).catch(() => {});
+        if (port) quarantine(port, done);
+      }
+      if (activeTransitSession === session) activeTransitSession = null;
+    }
+    transitRunning = false;
+    renderSettings();
+    if (closeError) {
+      showStatus(statusEl, closeError instanceof LocalizedError ? closeError : message("port.stuck"), "error");
+    }
+  }
+};
+
+$("transit-prof-0")?.addEventListener("click", () => { transitCfg.profile = 0; renderTransitSlots(); });
+$("transit-prof-1")?.addEventListener("click", () => { transitCfg.profile = 1; renderTransitSlots(); });
+$("transit-clear-slot")?.addEventListener("click", () => assignSlotAndNotify(emptySlot()));
+$("transit-tab-bus")?.addEventListener("click", () => { void switchTransitTab("bus"); });
+$("transit-tab-mtr")?.addEventListener("click", () => { void switchTransitTab("mtr"); });
+$("transit-tab-nearby")?.addEventListener("click", () => { void switchTransitTab("nearby"); });
+$("transit-bus-op")?.addEventListener("change", () => { void ensureTransitIndex().then(refreshBusSearch).catch(() => {}); });
+$("transit-bus-query")?.addEventListener("focus", () => { void ensureTransitIndex().catch(() => {}); });
+$("transit-bus-query")?.addEventListener("input", () => { void ensureTransitIndex().then(refreshBusSearch).catch(() => {}); });
+$("transit-bus-route")?.addEventListener("change", populateBusStops);
+$("transit-bus-apply")?.addEventListener("click", async () => {
+  try {
+    await ensureTransitIndex();
+    const match = transitBusMatches[Number($("transit-bus-route")?.value)];
+    const sid = $("transit-bus-stop")?.value;
+    if (!match || !sid) return;
+    assignSlotAndNotify({
+      op: match.op,
+      route: match.route,
+      dir: match.dir,
+      svc: match.svc,
+      stop_id: sid,
+      dest_code: "",
+      stop_name: transitIndex.stops[sid]?.[0] || sid,
+      dest_name: match.destTc,
+    });
+  } catch (e) {
+    if ($("transit-status")) showStatus($("transit-status"), e instanceof LocalizedError ? e : message("transit.error.indexLoad"), "error");
+  }
+});
+$("transit-mtr-line")?.addEventListener("change", populateMtrStations);
+$("transit-mtr-apply")?.addEventListener("click", async () => {
+  try {
+    await ensureTransitIndex();
+    const line = transitIndex.mtr.find((m) => m.code === $("transit-mtr-line")?.value);
+    const orig = $("transit-mtr-orig")?.value;
+    const dest = $("transit-mtr-dest")?.value;
+    const resolved = resolveMtrDirection(line, orig, dest);
+    if (resolved) assignSlotAndNotify(resolved);
+  } catch (e) {
+    if ($("transit-status")) showStatus($("transit-status"), e instanceof LocalizedError ? e : message("transit.error.indexLoad"), "error");
+  }
+});
+$("transit-nearby-btn")?.addEventListener("click", () => { void runNearbySearch(); });
+$("transit-read")?.addEventListener("click", () =>
+  runTransitTask(async (session, statusEl) => {
+    transitCfg = await session.readConfig();
+    renderTransitSlots();
+    const pName = t(transitCfg.profile === 0 ? "transit.profileName0" : "transit.profileName1");
+    showStatus(statusEl, message("transit.readOk", { profile: pName }), "ok");
+  }, "transit.reading"),
+);
+$("transit-write")?.addEventListener("click", () =>
+  runTransitTask(async (session, statusEl) => {
+    transitCfg = await session.writeConfig(transitCfg);
+    renderTransitSlots();
+    showStatus(statusEl, message("transit.writeOk"), "ok");
+  }, "transit.writing"),
+);
+$("transit-speak")?.addEventListener("click", () =>
+  runTransitTask(async (session, statusEl) => {
+    await session.speakTest(-1);
+    showStatus(statusEl, message("transit.speakOk"), "ok");
+  }, "transit.speaking"),
+);
+$("transit-reset")?.addEventListener("click", () =>
+  runTransitTask(async (session, statusEl) => {
+    transitCfg = await session.resetDefaults();
+    renderTransitSlots();
+    showStatus(statusEl, message("transit.resetOk"), "ok");
+  }, "transit.resetting"),
+);
+if ($("step-transit")) {
+  renderTransitSlots();
+}
+redraws.push(renderTransitSlots);
+
 // The selected board sets the port filter and pacing; changing it closes
 // the gadget's port.
 select.addEventListener("change", closeSettings);
@@ -1826,6 +2224,7 @@ window.addEventListener("pagehide", () => {
   settings?.close().catch(() => {});
   activeVoiceSession?.close().catch(() => {});
   activeAvatarSession?.close().catch(() => {});
+  activeTransitSession?.close().catch(() => {});
 });
 redraws.push(renderSettings);
 renderControls = renderSettings;

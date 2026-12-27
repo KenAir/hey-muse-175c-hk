@@ -201,6 +201,42 @@ limitations under the License.
     .avatar-actions button[aria-pressed="true"] { background: var(--accent); color: var(--accent-text); }
     .avatar-pack-info { text-align: center; margin: 0; font-variant-numeric: tabular-nums; }
     #avatar-progress { width: 100%; height: 0.65rem; margin-top: 0.75rem; accent-color: var(--accent); }
+
+    .transit-toolbar { display: flex; flex-wrap: wrap; align-items: center; gap: 0.5rem; margin: 0.75rem 0; }
+    .transit-toolbar button[aria-pressed="true"] { background: var(--accent); color: var(--accent-text); }
+    .transit-slots { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 0.6rem; margin-bottom: 0.9rem; }
+    @media (max-width: 640px) { .transit-slots { grid-template-columns: 1fr; } }
+    .transit-slot {
+      padding: 0.65rem 0.75rem; border-radius: 10px; border: 2px solid var(--line);
+      background: var(--sub-bg); cursor: pointer; display: flex; flex-direction: column; gap: 0.25rem;
+      text-align: left; font: inherit; color: var(--fg);
+    }
+    .transit-slot.selected { border-color: var(--accent); }
+    .transit-slot-head { display: flex; align-items: center; justify-content: space-between; gap: 0.4rem; }
+    .transit-badge {
+      display: inline-block; padding: 0.1rem 0.45rem; border-radius: 6px; font-size: 0.78rem;
+      font-weight: 700; color: #fff; background: #4b5563;
+    }
+    .transit-badge.kmb { background: #d9232e; }
+    .transit-badge.ctb { background: #c97a10; }
+    .transit-badge.mtr { background: #00897b; }
+    .transit-slot-title { font-weight: 600; font-size: 0.92rem; }
+    .transit-slot-sub { font-size: 0.82rem; color: var(--muted); }
+    .transit-picker { padding: 0.8rem 0.9rem; background: var(--sub-bg); border-radius: 10px; margin-bottom: 0.8rem; }
+    .transit-picker .field:first-child { margin-top: 0; }
+    .transit-inline { display: flex; flex-wrap: wrap; gap: 0.5rem; align-items: center; }
+    .transit-inline input, .transit-inline select { flex: 1 1 160px; margin-top: 0; }
+    .transit-nearby-list { display: flex; flex-direction: column; gap: 0.55rem; margin-top: 0.75rem; max-height: 280px; overflow-y: auto; }
+    .transit-nearby-card {
+      padding: 0.6rem 0.75rem; border-radius: 8px; border: 1px solid var(--line); background: var(--card);
+    }
+    .transit-nearby-head { display: flex; justify-content: space-between; gap: 0.5rem; font-weight: 600; font-size: 0.9rem; margin-bottom: 0.4rem; }
+    .transit-chips { display: flex; flex-wrap: wrap; gap: 0.35rem; }
+    .transit-chip {
+      font: inherit; font-size: 0.8rem; padding: 0.25rem 0.55rem; border-radius: 999px;
+      border: 1px solid var(--line); background: var(--sub-bg); color: var(--fg); cursor: pointer;
+    }
+    .transit-chip:hover { border-color: var(--accent); }
   </style>
 </head>
 <body>
@@ -685,6 +721,84 @@ limitations under the License.
             <p class="note avatar-pack-info" id="avatar-pack-info"></p>
           </div>
         </div>
+      </div>
+    </section>
+
+    <section class="card step" id="step-transit">
+      <div class="step-head">
+        <span class="badge">6</span>
+        <h2 data-i18n="transit.heading">香港實時交通設定（九巴 KMB／城巴／港鐵）</h2>
+      </div>
+      <div class="step-body">
+        <p class="note" data-i18n="transit.intro">管理裝置第 4 屏的 2 組常用路線（返工組 4 格＋放工組 4 格）。全港車站索引均存於本頁靜態檔，「搵附近車站」完全喺瀏覽器本機運算，絕不上傳你的位置；開箱已內建香港示範站點。</p>
+
+        <div class="transit-toolbar" role="group">
+          <button id="transit-prof-0" class="button small" type="button" aria-pressed="true" data-i18n="transit.profile0">☀️ 返工組（格 1–4）</button>
+          <button id="transit-prof-1" class="button secondary small" type="button" aria-pressed="false" data-i18n="transit.profile1">🌙 放工組（格 5–8）</button>
+          <button id="transit-clear-slot" class="button secondary small" type="button" data-i18n="transit.clearSlot">清空所選格</button>
+        </div>
+
+        <div id="transit-slots" class="transit-slots"></div>
+
+        <div class="transit-toolbar" role="tablist">
+          <button id="transit-tab-bus" class="button small" type="button" role="tab" aria-selected="true" data-i18n="transit.tabBus">搜尋九巴 KMB／城巴</button>
+          <button id="transit-tab-mtr" class="button secondary small" type="button" role="tab" aria-selected="false" data-i18n="transit.tabMtr">港鐵（起點 → 終點）</button>
+          <button id="transit-tab-nearby" class="button secondary small" type="button" role="tab" aria-selected="false" data-i18n="transit.tabNearby">📍 搵附近車站</button>
+        </div>
+
+        <div id="transit-panel-bus" class="transit-picker">
+          <div class="transit-inline">
+            <select id="transit-bus-op">
+              <option value="all" data-i18n="transit.opAll">九巴 KMB ＋ 城巴</option>
+              <option value="kmb" data-i18n="transit.opKmb">只睇九巴 (KMB)</option>
+              <option value="ctb" data-i18n="transit.opCtb">只睇城巴 (CTB)</option>
+            </select>
+            <input id="transit-bus-query" type="text" placeholder="1A / E23 / 旺角" autocomplete="off" spellcheck="false">
+          </div>
+          <label class="field" for="transit-bus-route" data-i18n="transit.busRouteLabel">路線及方向</label>
+          <select id="transit-bus-route"></select>
+          <label class="field" for="transit-bus-stop" data-i18n="transit.busStopLabel">上車站</label>
+          <select id="transit-bus-stop"></select>
+          <div class="button-row">
+            <button id="transit-bus-apply" class="button secondary small" type="button" data-i18n="transit.applySlot">填入目前所選格</button>
+          </div>
+        </div>
+
+        <div id="transit-panel-mtr" class="transit-picker" hidden>
+          <label class="field" for="transit-mtr-line" data-i18n="transit.mtrLineLabel">港鐵路線</label>
+          <select id="transit-mtr-line"></select>
+          <label class="field" for="transit-mtr-orig" data-i18n="transit.mtrOrigLabel">起點站（上車站）</label>
+          <select id="transit-mtr-orig"></select>
+          <label class="field" for="transit-mtr-dest" data-i18n="transit.mtrDestLabel">終點站（目的地）</label>
+          <select id="transit-mtr-dest"></select>
+          <div class="button-row">
+            <button id="transit-mtr-apply" class="button secondary small" type="button" data-i18n="transit.applySlot">填入目前所選格</button>
+          </div>
+        </div>
+
+        <div id="transit-panel-nearby" class="transit-picker" hidden>
+          <div class="transit-inline">
+            <button id="transit-nearby-btn" class="button small" type="button" data-i18n="transit.nearbyBtn">📍 定位搜尋附近車站</button>
+            <select id="transit-nearby-radius">
+              <option value="300" data-i18n="transit.radius300">半徑 300 米</option>
+              <option value="500" selected data-i18n="transit.radius500">半徑 500 米</option>
+              <option value="1000" data-i18n="transit.radius1000">半徑 1 公里</option>
+            </select>
+          </div>
+          <p class="note" data-i18n="transit.nearbyNote">瀏覽器會詢問一次位置權限，座標只於本機比對站點並即時丟棄；純有線桌面電腦定位誤差可能較大，如不準確請改用上方路線搜尋。</p>
+          <p id="transit-nearby-status" class="status" role="status"></p>
+          <div id="transit-nearby-list" class="transit-nearby-list"></div>
+        </div>
+
+        <div class="button-row">
+          <button id="transit-read" class="button secondary" type="button" data-i18n="transit.read" disabled>讀取裝置路線</button>
+          <button id="transit-write" class="button" type="button" data-i18n="transit.write" disabled>寫入常用路線到裝置</button>
+          <button id="transit-speak" class="button secondary" type="button" data-i18n="transit.speak" disabled>測試廣東話報站</button>
+          <button id="transit-reset" class="button secondary" type="button" data-i18n="transit.reset" disabled>重設香港示範路線</button>
+        </div>
+        <p class="note" id="transit-unsupported" hidden data-i18n="install.unsupported">你的瀏覽器不支援 Web Serial。請使用桌面版 Chrome 或 Edge。</p>
+        <p class="note" id="settings-holds-transit" hidden data-i18n="transit.holds">請先斷開步驟 4「機身微調」或等候其他 USB 操作完成。</p>
+        <p id="transit-status" class="status" role="status"></p>
       </div>
     </section>
 

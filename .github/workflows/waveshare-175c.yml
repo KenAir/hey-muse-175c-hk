@@ -74,6 +74,7 @@ jobs:
             tests.test_hk_tts_router \
             tests.test_hk_stt_gemini \
             tests.test_hk_upstream_hooks \
+            tests.test_hk_transit \
             tests.test_muse_lang_hk \
             tests.test_muse_lang \
             tests.test_web_flasher \
@@ -177,7 +178,7 @@ jobs:
         run: |
           set -euo pipefail
           test -f site/firmware/muse-waveshare-s3-175c/manifest.json
-          cp web-flasher/index.html web-flasher/*.js web-flasher/boards.json site/
+          cp web-flasher/index.html web-flasher/*.js web-flasher/boards.json web-flasher/transit-index.json site/
           mkdir -p site/vendor
           cp -R web-flasher/vendor/esp-web-tools site/vendor/
           python3 web-flasher/stamp_modules.py site "$GITHUB_SHA"

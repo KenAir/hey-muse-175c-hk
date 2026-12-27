@@ -682,7 +682,7 @@ jobs:
               exit 1
             }
           done
-          cp web-flasher/index.html web-flasher/*.js web-flasher/boards.json site/
+          cp web-flasher/index.html web-flasher/*.js web-flasher/boards.json web-flasher/transit-index.json site/
           mkdir site/vendor
           cp -R web-flasher/vendor/esp-web-tools site/vendor/
           # This deploy's module URLs, so a browser's cached module from the last one can't mix in.
