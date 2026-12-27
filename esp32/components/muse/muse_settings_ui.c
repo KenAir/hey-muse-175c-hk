@@ -264,7 +264,7 @@ static bool s_proxy_saving;
 #if CONFIG_MUSE_UI_THEME
 static lv_obj_t *s_appearance,*s_appearance_mode,*s_home_appearance,*s_appearance_status;
 #endif
-static lv_obj_t *s_home, *s_wifi, *s_muse, *s_ble, *s_sound, *s_sleep, *s_battery, *s_power, *s_text;
+static lv_obj_t *s_home, *s_wifi, *s_muse, *s_ble, *s_sound, *s_voice, *s_sleep, *s_battery, *s_power, *s_text;
 #if CONFIG_MUSE_BOARD_WXM_WG1200
 static lv_obj_t *s_weather, *s_weatherxm;
 #endif
@@ -302,7 +302,7 @@ static const page_t *s_page;       /* the sub-page on show (NULL: Settings) */
 static bool s_going_back;
 
 /* Home values. */
-static lv_obj_t *s_home_wifi, *s_home_muse, *s_home_ble, *s_home_sound, *s_home_sleep, *s_home_battery, *s_about;
+static lv_obj_t *s_home_wifi, *s_home_muse, *s_home_ble, *s_home_sound, *s_home_voice, *s_home_sleep, *s_home_battery, *s_about;
 static lv_obj_t *s_home_talk, *s_home_about, *s_home_power, *s_home_dev, *s_home_pass, *s_home_pass_val;
 static lv_obj_t *s_home_restart;
 static lv_obj_t *s_home_face;   /* Watch face */
@@ -1021,7 +1021,7 @@ static void drop(lv_obj_t *p)
     if (p == s_avatar_sources) s_avatar_source_error = NULL;
 #endif
     forget_controls(p);   /* the bench's named controls never point into a freed page */
-    lv_obj_t **const pages[] = { &s_wifi, &s_muse, &s_ble, &s_sound, &s_sleep, &s_battery, &s_power, &s_text,
+    lv_obj_t **const pages[] = { &s_wifi, &s_muse, &s_ble, &s_sound, &s_voice, &s_sleep, &s_battery, &s_power, &s_text,
                                  &s_talk, &s_chatp, &s_aboutp, &s_dev, &s_tests, &s_vib, &s_passp, &s_pass_lockp,
                                  &s_facep, &s_proxy,
 #if CONFIG_MUSE_WIFI_PORTAL
@@ -1054,7 +1054,7 @@ static void vib_leave(void);
  * under Vibration), freed on the way back to Settings. */
 static void drop_all_but(lv_obj_t *keep)
 {
-    lv_obj_t **const pages[] = { &s_wifi, &s_muse, &s_ble, &s_sound, &s_sleep, &s_battery, &s_power, &s_text,
+    lv_obj_t **const pages[] = { &s_wifi, &s_muse, &s_ble, &s_sound, &s_voice, &s_sleep, &s_battery, &s_power, &s_text,
                                  &s_talk, &s_chatp, &s_aboutp, &s_dev, &s_tests, &s_vib, &s_passp, &s_pass_lockp,
                                  &s_facep, &s_proxy,
 #if CONFIG_MUSE_WIFI_PORTAL
@@ -4076,10 +4076,86 @@ static void on_about_fw(lv_event_t *e)
 
 /* ---------- Home: the v1.0 menu ---------- */
 
+/* ---------- Language & Voice (optional extension ops) ---------- */
+
+static const muse_voice_ui_ops_t *s_voice_ops;
+static lv_obj_t *s_voice_lang_val, *s_voice_tts_val, *s_voice_stt_val, *s_voice_note;
+
+void muse_settings_set_voice_ui_ops(const muse_voice_ui_ops_t *ops)
+{
+    if (ops && (!ops->get_ui_zh_hk || !ops->set_ui_zh_hk || !ops->tts_mode_label ||
+                !ops->cycle_tts_mode || !ops->stt_mode_label || !ops->cycle_stt_mode || !ops->test_voice)) {
+        ESP_LOGE(TAG, "voice UI ops missing a callback; Language & Voice page disabled");
+        ops = NULL;
+    }
+    s_voice_ops = ops;
+}
+
+static void tick_voice(void)
+{
+    if (!s_voice_ops || !s_voice) {
+        return;
+    }
+    set_text(s_voice_lang_val, s_voice_ops->get_ui_zh_hk() ? T("ZH-HK") : T("EN"));
+    set_text(s_voice_tts_val, s_voice_ops->tts_mode_label());
+    set_text(s_voice_stt_val, s_voice_ops->stt_mode_label());
+}
+
+static void on_voice_lang(lv_event_t *e)
+{
+    (void)e;
+    if (!s_voice_ops) {
+        return;
+    }
+    s_voice_ops->set_ui_zh_hk(!s_voice_ops->get_ui_zh_hk());
+    tick_voice();
+}
+
+static void on_voice_tts(lv_event_t *e)
+{
+    (void)e;
+    if (!s_voice_ops) {
+        return;
+    }
+    set_text(s_voice_tts_val, s_voice_ops->cycle_tts_mode());
+}
+
+static void on_voice_stt(lv_event_t *e)
+{
+    (void)e;
+    if (!s_voice_ops) {
+        return;
+    }
+    set_text(s_voice_stt_val, s_voice_ops->cycle_stt_mode());
+}
+
+static void on_voice_test(lv_event_t *e)
+{
+    (void)e;
+    if (!s_voice_ops) {
+        return;
+    }
+    bool ok = s_voice_ops->test_voice();
+    set_text(s_voice_note, ok ? T("Playing test phrase...") : T("TTS not ready"));
+}
+
+static void build_voice_page(lv_obj_t *tile)
+{
+    lv_obj_t *list;
+    s_voice = page(tile, T("Language & Voice"), true, &list);
+    row(list, LV_SYMBOL_EDIT, T("UI Language"), &s_voice_lang_val, on_voice_lang, NULL);
+    row(list, LV_SYMBOL_VOLUME_MAX, T("Voice TTS"), &s_voice_tts_val, on_voice_tts, NULL);
+    row(list, LV_SYMBOL_AUDIO, T("Speech STT"), &s_voice_stt_val, on_voice_stt, NULL);
+    button(list, T("Test Voice"), COLOR_ACCENT, on_voice_test, NULL);
+    s_voice_note = note(list, "");
+    tick_voice();
+}
+
 static const page_t WIFI = { &s_wifi, build_wifi_page, NULL };
 static const page_t MUSE = { &s_muse, build_muse_page, NULL };
 static const page_t BLE = { &s_ble, build_ble_page, NULL };
 static const page_t SOUND = { &s_sound, build_sound_page, NULL };
+static const page_t VOICE = { &s_voice, build_voice_page, NULL };
 static const page_t SLEEP = { &s_sleep, build_sleep_page, NULL };
 static const page_t FACE = { &s_facep, build_face_page, NULL };
 static const page_t BATTERY = { &s_battery, build_battery_page, NULL };
@@ -4151,6 +4227,10 @@ static void build_home(lv_obj_t *tile)
     s_home_sound = NULL;
     if (!screen_only()) {
         icon_row(list, MUSE_ICON_VOLUME_UP, "Sound", &s_home_sound, on_nav, (void *)&SOUND);
+    }
+    s_home_voice = NULL;
+    if (s_voice_ops) {
+        icon_row(list, MUSE_ICON_MIC, T("Language & Voice"), &s_home_voice, on_nav, (void *)&VOICE);
     }
     /* The face picker's own row, before Display (never under it),
      * with the Display icon (the Watch face row); only where the gadget
@@ -4246,6 +4326,9 @@ static void tick_home(void)
         set_val(s_home_sound, "%d%%", muse_settings_volume());
     } else {
         set_text(s_home_sound, "Muted");
+    }
+    if (s_home_voice && s_voice_ops) {
+        set_text(s_home_voice, s_voice_ops->get_ui_zh_hk() ? T("ZH-HK") : T("EN"));
     }
     set_text(s_home_sleep, sleep_name(muse_settings_sleep_s()));
     bool faces = muse_link_face_available();
@@ -4352,7 +4435,7 @@ void muse_settings_ui_build(lv_obj_t *tile)
  * Display. */
 static const char *const BENCH_PAGES[][2] = {
     { "home", NULL },          { "wifi", "wifi" },         { "muse", "muse" },   { "ble", "bluetooth" },
-    { "bluetooth", "bluetooth" }, { "sound", "sound" },    { "sleep", "display" }, { "display", "display" },
+    { "bluetooth", "bluetooth" }, { "sound", "sound" },    { "voice", "voice" }, { "sleep", "display" }, { "display", "display" },
     { "battery", "battery" },  { "talk", "talk" },         { "about", "about" }, { "developer", "developer" },
     { "passcode", "passcode" }, { "watchface", "watchface" }, { "tests", "tests" }, { "vibration", "vibration" },
 #if CONFIG_MUSE_UI_THEME
@@ -4460,6 +4543,8 @@ void muse_settings_ui_tick(bool visible)
         tick_ble();
     } else if (s_current == s_sound) {
         tick_sound();
+    } else if (s_current == s_voice) {
+        tick_voice();
     } else if (s_current == s_sleep) {
         tick_sleep();
     } else if (s_current == s_facep) {
@@ -4502,7 +4587,7 @@ void muse_settings_ui_open(const char *name)
         const char *name;
         const page_t *page;
     } pages[] = {
-        { "sound", &SOUND }, { "display", &SLEEP }, { "talk", &TALK }, { "battery", &BATTERY },
+        { "sound", &SOUND }, { "voice", &VOICE }, { "display", &SLEEP }, { "talk", &TALK }, { "battery", &BATTERY },
         { "bluetooth", &BLE }, { "wifi", &WIFI }, { "muse", &MUSE }, { "about", &ABOUT }, { "developer", &DEV },
         { "passcode", &PASS }, { "watchface", &FACE },
 #if CONFIG_MUSE_UI_THEME
@@ -4516,6 +4601,7 @@ void muse_settings_ui_open(const char *name)
         if (!strcmp(name, pages[i].name)) {
             if (pages[i].page == &PASS && !muse_passcode_supported()) return;
             if (pages[i].page == &SOUND && screen_only()) return;
+            if (pages[i].page == &VOICE && !s_voice_ops) return;
             if (pages[i].page == &FACE && !muse_link_face_available()) return;
             open_page(pages[i].page);
             return;
@@ -4677,7 +4763,7 @@ const char *muse_settings_ui_page_name(void)
         const char *name;
     } names[] = {
         { s_home, "home" }, { s_wifi, "wifi" }, { s_muse, "muse" }, { s_ble, "bluetooth" },
-        { s_sound, "sound" }, { s_sleep, "sleep" }, { s_battery, "battery" }, { s_power, "power" },
+        { s_sound, "sound" }, { s_voice, "voice" }, { s_sleep, "sleep" }, { s_battery, "battery" }, { s_power, "power" },
         { s_text, "text" }, { s_talk, "talk" }, { s_aboutp, "about" }, { s_dev, "developer" },
         { s_tests, "tests" }, { s_vib, "vibration" }, { s_passp, "passcode" }, { s_pass_lockp, "passcode_lock" },
         { s_facep, "watchface" }, { s_proxy, "proxy" },

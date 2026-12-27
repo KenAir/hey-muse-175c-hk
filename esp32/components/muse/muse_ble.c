@@ -195,6 +195,12 @@ static bool set_up(void)
  * lock the rest out). */
 static bool s_token_parts;
 static char *s_token_buf;   /* MUSE_TOKEN_MAX + 1 while a token is coming in parts */
+static bool (*s_wired_cmd_hook)(const char *cmd, const char *val, const char **res_out);
+
+void muse_ble_set_wired_cmd_hook(bool (*fn)(const char *cmd, const char *val, const char **res_out))
+{
+    s_wired_cmd_hook = fn;
+}
 
 /* Wi-Fi credentials arrive as two writes; they're applied on wifi.connect. A refused or busy write, or one dropped
  * or not taken by the link, forgets them, so wifi.connect never saves a network without the password sent for it. */
@@ -236,7 +242,8 @@ static void forget_link_secrets(void)
 static void report(const char *cmd, const char *v, const char *res)
 {
     bool secret = !strcmp(cmd, "wifi.pass") || !strncmp(cmd, "hatch.token", 11) ||
-                  !strcmp(cmd, "sdk_token") || !strcmp(cmd, "wifi_proxy");
+                  !strcmp(cmd, "sdk_token") || !strcmp(cmd, "wifi_proxy") ||
+                  !strcmp(cmd, "voice.stt_key") || !strcmp(cmd, "voice.tts_key");
     snprintf(s_last, sizeof(s_last), "%s: %s", cmd, res);
     ESP_LOGI(TAG, "cmd %s%s%s -> %s", cmd, secret ? "" : "=", secret ? "" : v, res);
     muse_state_poke();
@@ -357,6 +364,10 @@ static void run_command(char *cmd, muse_line_origin_t origin)
     } else if (!strcmp(cmd, "motion.quiet") && parse_int(v, 0, 1, &n)) {
         muse_settings_set_face_down_quiet(n);
 #endif
+    } else if (!wireless && s_wired_cmd_hook && s_wired_cmd_hook(cmd, v, &res)) {
+        /* wired USB extension commands (e.g. ui_lang, voice.*) */
+    } else if (wireless && (!strcmp(cmd, "ui_lang") || !strncmp(cmd, "voice.", 6))) {
+        res = "error: wired USB only";
     } else {
         res = "error: unknown command or bad value";
     }

@@ -108,6 +108,7 @@ set(GADGET_REQUIRES
     mbedtls
     efuse
     muse
+    muse_hk_voice
     muse_gadget_ble
     muse_image_id
     # WebAssembly apps (CONFIG_MUSE_WASM_APPS); without them it builds nothing.

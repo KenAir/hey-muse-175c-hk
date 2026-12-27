@@ -78,6 +78,9 @@
 #include "muse_mem.h"
 #include "muse_settings.h"
 #include "muse_state.h"
+#if CONFIG_MUSE_HK_VOICE
+#include "hk_voice.h"
+#endif
 #if CONFIG_MUSE_REALTIME_VOICE
 #include "muse_voice_call.h"
 #endif
@@ -923,6 +926,9 @@ static void boot_task(void *arg) {
         MUSE_TASK_END();
     }
     load_creds();
+#if CONFIG_MUSE_HK_VOICE
+    hk_voice_init();
+#endif
     muse_app_run(muse_board_get());
 #if CONFIG_CAPABILITIES_REGISTRY
     // The battery as a device for apps, now the board is up. Here rather than

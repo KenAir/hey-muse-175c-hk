@@ -187,6 +187,10 @@ muse_chat_fail_t muse_chat_turn_failure(void);
 bool muse_chat_incoming(void);
 /* A late reply or an options turn muse_chat_incoming() would take, left for it. Any task. */
 bool muse_chat_reply_waiting(void);
+/* Plays a local phrase through the registered TTS provider and the voice
+ * session's decoder/speaker path without contacting the Muse VM. False if no
+ * session/TTS provider is ready, text is empty, or a local phrase is queued. */
+bool muse_chat_speak_local(const char *text);
 
 /*
  * The page of reply text holding what's being said after `played` frames of

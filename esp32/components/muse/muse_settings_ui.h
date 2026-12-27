@@ -36,6 +36,18 @@ void muse_settings_ui_tick(bool visible);
 bool muse_settings_ui_in_subpage(void);
 /* Back to the menu's first page (the menu's 30 s idle close). */
 void muse_settings_ui_go_home(void);
+/* Optional Language & Voice settings page callbacks (registered before UI
+ * build so muse stays decoupled from optional voice extensions). */
+typedef struct {
+    bool (*get_ui_zh_hk)(void);
+    void (*set_ui_zh_hk)(bool zh_hk);
+    const char *(*tts_mode_label)(void);
+    const char *(*cycle_tts_mode)(void);
+    const char *(*stt_mode_label)(void);
+    const char *(*cycle_stt_mode)(void);
+    bool (*test_voice)(void);
+} muse_voice_ui_ops_t;
+void muse_settings_set_voice_ui_ops(const muse_voice_ui_ops_t *ops);
 /* Opens a page by name ("sound", "display", "talk", "about"...): bench and renderer. */
 void muse_settings_ui_open(const char *name);
 /* About's "Last reset" and Developer's Restart: the chip's reset reason and a

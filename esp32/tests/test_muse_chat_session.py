@@ -48,7 +48,8 @@ class ChatSession(unittest.TestCase):
         chat = source[source.index('static void option_unsent('):source.index('static void on_dictation_line(')]
         kinds = source.index('enum kind_t')
         kinds = source[kinds:source.index('\n', kinds) + 1]
-        # The muse_tts.h hook (provider, tts_speak, tts_pump) and start_tts.
+        # The muse_stt.h and muse_tts.h hooks (provider, tts_speak, tts_pump) and start_tts.
+        stt = source[source.index('/* ---- Transcribing speech (muse_stt.h)'):source.index('/* ---- Speaking replies (muse_tts.h)')]
         tts = source.index('/* ---- Speaking replies (muse_tts.h)')
         start_tts = source[tts:source.index('\n}\n', source.index('static void start_tts(void)')) + 3]
         # The voice task's caption lookup, with the playback-cursor helpers it uses.
@@ -77,7 +78,9 @@ class ChatSession(unittest.TestCase):
 #include "muse_review.h"
 #include "muse_text.h"
 #endif
+#include "muse_stt.h"
 #include "muse_tts.h"
+static void post_chat(const char *text);   /* poll_ext_stt() hands the transcript to chat */
 static void tts_cancel(void);   /* defined with the muse_tts.h hook below; a retraction calls it */
 #define ESP_LOGI(...) ((void)0)
 #define ESP_LOGW(...) ((void)0)
@@ -187,7 +190,7 @@ static void *fail_one_malloc(size_t n) {
 static void disconnect(const char *) { disconnects++; }
 static bool open_note(void) { note_opens++; return true; }   /* the voice note's request (test_muse_voice_note.py) */
 static bool send_reset(int64_t) { return true; }
-''' + done + reset + handlers + start_tts + lookup + check + chat + begin_turn + r'''
+''' + done + reset + handlers + stt + start_tts + lookup + check + chat + begin_turn + r'''
 static void begin(bool typed = false) {
     clock_us = 12345;
     assert(turn_start(s_turn.gen + 1, typed));

@@ -78,6 +78,9 @@ void muse_ble_forget_all(void);
  * through the phone setup gate (muse_ble_gate.h: once set up, only in the
  * user's window); a wired console's line runs with no window. */
 void muse_ble_command(char *cmd, muse_line_origin_t origin);
+/* Optional wired-USB-only command hook (returns true when handled). */
+typedef bool (*muse_ble_wired_cmd_fn)(const char *cmd, const char *val, const char **res_out);
+void muse_ble_set_wired_cmd_hook(muse_ble_wired_cmd_fn fn);
 /* Settings > Bluetooth > Phone setup turned on: Wi-Fi and account writes over the air are taken for 10 minutes,
  * set up or not (muse_ble_gate.h). The wired console's are taken any time. */
 void muse_ble_open_setup_window(void);

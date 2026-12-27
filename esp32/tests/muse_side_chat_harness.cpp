@@ -36,6 +36,10 @@
 #include "muse_chat_priv.h"
 #include "muse_options.h"
 #include "muse_resend.h"
+#include "muse_stt.h"
+
+static const muse_stt_provider_t *ext_stt_provider(void) { return nullptr; }
+static void ext_stt_cancel(void) {}
 
 #define CONFIG_MUSE_RESEND_NOTES 1   /* a refused note is dropped, one worth another try is kept: say which */
 #define MALLOC_CAP_SPIRAM 0

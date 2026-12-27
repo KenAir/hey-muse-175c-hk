@@ -87,6 +87,7 @@ extern "C" {
 }
 #include "muse_chat_priv.h"
 #include "muse_options.h"
+#include "muse_stt.h"
 #include "muse_tts.h"
 #include "sdkconfig.h"
 #if CONFIG_MUSE_DICTATION_FIELD
@@ -200,7 +201,7 @@ enum cmd_type_t : uint8_t {
 #if CONFIG_MUSE_BOARD_WXM_WG1200
     CMD_UI_TEXT,
 #endif
-    CMD_TEXT_CANCEL, CMD_WAKE, CMD_INCOMING, CMD_OPTION,
+    CMD_TEXT_CANCEL, CMD_WAKE, CMD_INCOMING, CMD_OPTION, CMD_LOCAL_SPEAK,
 #if CONFIG_MUSE_PHOTO_NOTES
     CMD_PHOTO,
 #endif
@@ -387,6 +388,8 @@ struct turn_t {
     int down_rate;
     bool detached;           /* the reply is slow: a notice is said, the turn ends, the reply starts another */
     bool incoming;           /* plays a reply to a request that outlived its turn */
+    bool ext_stt;            /* listening feeds the muse_stt.h provider instead of the VM */
+    bool local_speak;        /* local TTS playback without contacting the Muse VM */
 #if CONFIG_MUSE_PHOTO_NOTES
     char *photo;             /* base64 JPEG to send after the note's audio, freed once sent or dropped */
     size_t photo_len;
@@ -1627,6 +1630,9 @@ static void turn_reset_streams(void)
     }
 }
 
+static const muse_stt_provider_t *ext_stt_provider(void);
+static void ext_stt_cancel(void);
+
 static void turn_finish(void)
 {
     if (s_option_sending) {
@@ -1643,6 +1649,8 @@ static void turn_finish(void)
     s_turn.dict_id = s_turn.chat_id = 0;
     s_turn.tts_msg = -1;
     s_turn.silent = false;
+    s_turn.local_speak = false;
+    ext_stt_cancel();
     tts_cancel();
     s_turn.mp3_len = 0;
 #if CONFIG_MUSE_PHOTO_NOTES
@@ -1764,6 +1772,11 @@ static bool turn_start(uint32_t gen, bool text
 static void turn_begin(uint32_t gen)
 {
     if (!turn_start(gen, false) || !turn_chat()) {
+        return;
+    }
+    if (const muse_stt_provider_t *stt = ext_stt_provider(); stt && stt->enabled() && stt->begin()) {
+        s_turn.ext_stt = true;
+        s_turn.phase = P_LISTEN;
         return;
     }
     if (VOICE_NOTE) {
@@ -3174,6 +3187,102 @@ static void incoming_play(uint32_t gen)
     }
 }
 
+/* Moves mic audio into an optional muse_stt.h provider; on release, finishes
+ * the recording and waits for poll_ext_stt() to hand the transcript to chat. */
+static bool record_ext_stt(void)
+{
+    const muse_stt_provider_t *stt = ext_stt_provider();
+    if (!stt) {
+        s_turn.ext_stt = false;
+        turn_fail("DIDN'T CATCH THAT");
+        return true;
+    }
+    static int16_t in[MIC_RATE / 50];
+    for (;;) {
+        if (!note_goes_on()) {
+            return true;
+        }
+        size_t left = s_turn.pcm_bytes < NOTE_MAX_BYTES ? NOTE_MAX_BYTES - s_turn.pcm_bytes : 0;
+        size_t want = sizeof(in) < left ? sizeof(in) : left;
+        want &= ~(size_t)1;
+        size_t got = want ? xStreamBufferReceive(s_in, in, want, 0) : 0;
+        if (!got) {
+            break;
+        }
+        if (!note_goes_on()) {
+            return true;
+        }
+        stt->audio(in, got / sizeof(int16_t));
+        s_turn.pcm_bytes += got;
+    }
+    if (!s_turn.end_requested && s_turn.pcm_bytes < NOTE_MAX_BYTES) {
+        return true;
+    }
+    if (!note_goes_on()) {
+        return true;
+    }
+    mark(M_RELEASE);
+    double secs = (double)s_turn.pcm_bytes / (MIC_RATE * 2);
+    if (secs < 0.3) {
+        turn_fail("DIDN'T CATCH THAT");
+        return true;
+    }
+    if (!stt->finish()) {
+        turn_fail("DIDN'T CATCH THAT");
+        return true;
+    }
+    s_turn.end_sent = true;
+    s_turn.end_sent_us = now_us();
+    s_turn.phase = P_WAIT_FINAL;
+    ESP_LOGI(TAG, "ext STT: finished %.2fs of speech", secs);
+    return true;
+}
+
+static std::mutex s_local_lock;
+static char *s_local_text = nullptr;
+static std::atomic<bool> s_local_pending{false};
+
+/* Plays a queued local TTS utterance without opening or requiring the VM link. */
+static void local_speak_play(uint32_t gen)
+{
+    uint8_t *chunk = s_turn.chunk, *mp3 = s_turn.mp3, *note = s_turn.note;
+    char *texts = s_turn.texts;
+    for (int i = 0; i < s_turn.nheld; i++) {
+        cJSON_Delete(s_turn.held[i]);
+    }
+    s_turn = turn_t{};
+    s_turn.chunk = chunk;
+    s_turn.mp3 = mp3;
+    s_turn.note = note;
+    s_turn.texts = texts;
+    s_turn.gen = gen;
+    s_turn.tts_msg = -1;
+    s_turn.local_speak = true;
+    s_turn.phase = P_WAIT_REPLY;
+    s_turn.chat_posted = s_turn.acked = true;
+    memset(s_marks, 0, sizeof(s_marks));
+    s_reply_shown[0] = '\0';
+    int64_t t = now_us();
+    s_turn.start_us = s_turn.chat_us = s_turn.last_event_us = s_turn.last_content_us = t;
+    if (!s_turn.texts) {
+        turn_fail("OUT OF MEMORY");
+        return;
+    }
+    s_turn.nmsgs = 1;
+    s_turn.msgs[0] = msg_t{};
+    strlcpy(s_turn.msgs[0].id, "local-speak", sizeof(s_turn.msgs[0].id));
+    s_turn.msgs[0].done = true;
+    s_turn.msgs[0].tts = TTS_QUEUED;
+    {
+        std::lock_guard<std::mutex> hold(s_local_lock);
+        if (!s_local_text || !s_local_text[0]) {
+            turn_fail("");
+            return;
+        }
+        add_reply_text(0, s_local_text);
+    }
+}
+
 static void on_event(cJSON *line)
 {
     if (strcmp(cJSON_GetStringValue(cJSON_GetObjectItem(line, "type")) ?: "", "event") != 0) {
@@ -3424,6 +3533,75 @@ static bool has_reply_text(void)
     return false;
 }
 #endif
+
+/* ---- Transcribing speech (muse_stt.h) ---- */
+
+static std::atomic<const muse_stt_provider_t *> s_stt{nullptr};
+static char *s_ext_stt_text = nullptr;
+
+static const muse_stt_provider_t *ext_stt_provider(void)
+{
+    return s_stt.load();
+}
+
+extern "C" void muse_stt_set_provider(const muse_stt_provider_t *provider)
+{
+    if (provider && (!provider->enabled || !provider->begin || !provider->audio ||
+                     !provider->finish || !provider->state || !provider->take_text || !provider->cancel)) {
+        ESP_LOGE(TAG, "STT provider is missing a function: using built-in STT");
+        provider = nullptr;
+    }
+    s_stt.store(provider);
+}
+
+static void ext_stt_cancel(void)
+{
+    const muse_stt_provider_t *stt = s_stt.load();
+    if (s_turn.ext_stt && stt) {
+        stt->cancel();
+    }
+    s_turn.ext_stt = false;
+}
+
+static void poll_ext_stt(int64_t t)
+{
+    const muse_stt_provider_t *stt = s_stt.load();
+    if (!stt) {
+        s_turn.ext_stt = false;
+        turn_fail("DIDN'T CATCH THAT");
+        return;
+    }
+    muse_stt_state_t st = stt->state();
+    if (st == MUSE_STT_DONE) {
+        if (!s_ext_stt_text) {
+            s_ext_stt_text = static_cast<char *>(psram_alloc(1024));
+        }
+        if (!s_ext_stt_text) {
+            ext_stt_cancel();
+            turn_fail("OUT OF MEMORY");
+            return;
+        }
+        size_t n = stt->take_text(s_ext_stt_text, 1024);
+        s_turn.ext_stt = false;
+        if (!n || !s_ext_stt_text[0]) {
+            turn_fail("DIDN'T CATCH THAT");
+            return;
+        }
+        mark(M_SENT);
+        post_chat(s_ext_stt_text);
+        return;
+    }
+    if (st == MUSE_STT_FAILED || st == MUSE_STT_IDLE) {
+        s_turn.ext_stt = false;
+        turn_fail("DIDN'T CATCH THAT");
+        return;
+    }
+    if (t - s_turn.end_sent_us > FINAL_TIMEOUT_US) {
+        ESP_LOGW(TAG, "ext STT timed out");
+        ext_stt_cancel();
+        turn_fail("DIDN'T CATCH THAT");
+    }
+}
 
 /* ---- Speaking replies (muse_tts.h) ---- */
 
@@ -3730,8 +3908,14 @@ static void decode(void)
 static void check_turn(void)
 {
     int64_t t = now_us();
-    if (s_turn.phase == P_WAIT_FINAL && t - s_turn.end_sent_us > FINAL_TIMEOUT_US) {
-        on_dictation_end(true);
+    if (s_turn.phase == P_WAIT_FINAL) {
+        if (s_turn.ext_stt) {
+            poll_ext_stt(t);
+            return;
+        }
+        if (t - s_turn.end_sent_us > FINAL_TIMEOUT_US) {
+            on_dictation_end(true);
+        }
         return;
     }
     if (s_turn.phase != P_WAIT_REPLY) {
@@ -3776,6 +3960,11 @@ static void check_turn(void)
         return;
     }
     if (!complete) {
+        return;
+    }
+    if (s_turn.local_speak) {
+        ESP_LOGI(TAG, "local speak done in %.1fs", (t - s_turn.start_us) / 1e6);
+        turn_done(true);
         return;
     }
     if (t - s_turn.last_event_us < SETTLE_US) {
@@ -4750,6 +4939,19 @@ static void handle(const cmd_t &cmd)
         }
         incoming_play(cmd.gen);
         break;
+    case CMD_LOCAL_SPEAK:
+        if (cmd.gen != s_gen.load()) {
+            break;
+        }
+        if (s_turn.phase != P_IDLE) {
+            ev_t ev = {};
+            ev.type = MUSE_CHAT_EV_ERROR;
+            ev.gen = cmd.gen;
+            xQueueSend(s_events, &ev, pdMS_TO_TICKS(200));
+            break;
+        }
+        local_speak_play(cmd.gen);
+        break;
     case CMD_OPTION: {
         if (!s_option_send) s_option_send = static_cast<muse_options_t *>(psram_alloc(sizeof(*s_option_send)));
         if (!s_option_save) s_option_save = static_cast<muse_options_t *>(psram_alloc(sizeof(*s_option_save)));
@@ -4844,6 +5046,7 @@ static void chat_task(void *arg)
 #if CONFIG_MUSE_REALTIME_VOICE_CALL_REGISTER
                       : s_cr.hb.active || s_cr.linger_until ? 20   /* (Link taking a call's commands back) */
 #endif
+                      : s_turn.local_speak && s_turn.phase != P_IDLE ? 2
                       : !s_connected ? (s_resting ? -1 : 200)
                       : s_turn.phase != P_IDLE ? 2
                       : s_resting ? 500 : 20;
@@ -4865,6 +5068,12 @@ static void chat_task(void *arg)
         cr_handback_poll();   /* connected or not */
 #endif
         if (!s_connected) {
+            if (s_turn.local_speak && s_turn.phase == P_WAIT_REPLY) {
+                start_tts();
+                decode();
+                check_turn();
+                continue;
+            }
             if (!muse_wifi_connected()) {
                 s_auto_next_us = 0;
                 s_auto_backoff_us = AUTO_RETRY_MIN_US;
@@ -4902,11 +5111,15 @@ static void chat_task(void *arg)
 #endif
         bool sent = true;
         if (s_turn.phase == P_LISTEN) {
+            if (s_turn.ext_stt) {
+                sent = record_ext_stt();
+            } else {
 #if CONFIG_MUSE_DICTATION_FIELD
-            sent = listen_pump();
+                sent = listen_pump();
 #else
-            sent = VOICE_NOTE ? record_note() : pump_mic();
+                sent = VOICE_NOTE ? record_note() : pump_mic();
 #endif
+            }
         }
         if (!sent) {
             drop_connection("send failed");
@@ -5343,6 +5556,12 @@ extern "C" bool muse_chat_incoming(void)
         post(CMD_OPTION, gen);
         return true;
     }
+    if (s_local_pending.exchange(false)) {
+        uint32_t gen = ++s_gen;
+        drain_out();
+        post(CMD_LOCAL_SPEAK, gen);
+        return true;
+    }
     if (!s_incoming.exchange(false)) {
         return false;
     }
@@ -5355,7 +5574,37 @@ extern "C" bool muse_chat_incoming(void)
 
 extern "C" bool muse_chat_reply_waiting(void)
 {
-    return muse_options_pending() || s_incoming.load();
+    return muse_options_pending() || s_local_pending.load() || s_incoming.load();
+}
+
+extern "C" bool muse_chat_speak_local(const char *text)
+{
+    if (!s_cmds || !s_tts.load() || !text || !text[0]) {
+        return false;
+    }
+    std::lock_guard<std::mutex> hold(s_local_lock);
+    if (s_local_pending.load()) {
+        return false;
+    }
+    if (!s_local_text) {
+        s_local_text = static_cast<char *>(psram_alloc(CAPTION_TEXT));
+        if (!s_local_text) {
+            return false;
+        }
+    }
+    size_t n = strnlen(text, CAPTION_TEXT - 1);
+    if (text[n] != '\0') {
+        while (n > 0 && (static_cast<unsigned char>(text[n]) & 0xC0) == 0x80) {
+            n--;
+        }
+    }
+    if (!n) {
+        return false;
+    }
+    memcpy(s_local_text, text, n);
+    s_local_text[n] = '\0';
+    s_local_pending.store(true);
+    return true;
 }
 
 extern "C" muse_chat_ev_t muse_chat_turn_event(char *text, size_t cap)
