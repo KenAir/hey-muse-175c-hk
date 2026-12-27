@@ -195,11 +195,45 @@ static bool set_up(void)
  * lock the rest out). */
 static bool s_token_parts;
 static char *s_token_buf;   /* MUSE_TOKEN_MAX + 1 while a token is coming in parts */
+#define MUSE_BLE_MAX_EXTRA_WIRED_HOOKS 4
 static bool (*s_wired_cmd_hook)(const char *cmd, const char *val, const char **res_out);
+static muse_ble_wired_cmd_fn s_extra_wired_hooks[MUSE_BLE_MAX_EXTRA_WIRED_HOOKS];
 
 void muse_ble_set_wired_cmd_hook(bool (*fn)(const char *cmd, const char *val, const char **res_out))
 {
     s_wired_cmd_hook = fn;
+}
+
+bool muse_ble_add_wired_cmd_hook(muse_ble_wired_cmd_fn fn)
+{
+    if (!fn) {
+        return false;
+    }
+    if (s_wired_cmd_hook == fn) {
+        return true;
+    }
+    for (int i = 0; i < MUSE_BLE_MAX_EXTRA_WIRED_HOOKS; i++) {
+        if (s_extra_wired_hooks[i] == fn) {
+            return true;
+        }
+    }
+    for (int i = 0; i < MUSE_BLE_MAX_EXTRA_WIRED_HOOKS; i++) {
+        if (!s_extra_wired_hooks[i]) {
+            s_extra_wired_hooks[i] = fn;
+            return true;
+        }
+    }
+    return false;
+}
+
+static bool dispatch_extra_wired_hooks(const char *cmd, const char *val, const char **res_out)
+{
+    for (int i = 0; i < MUSE_BLE_MAX_EXTRA_WIRED_HOOKS; i++) {
+        if (s_extra_wired_hooks[i] && s_extra_wired_hooks[i](cmd, val, res_out)) {
+            return true;
+        }
+    }
+    return false;
 }
 
 /* Wi-Fi credentials arrive as two writes; they're applied on wifi.connect. A refused or busy write, or one dropped
@@ -366,7 +400,11 @@ static void run_command(char *cmd, muse_line_origin_t origin)
 #endif
     } else if (!wireless && s_wired_cmd_hook && s_wired_cmd_hook(cmd, v, &res)) {
         /* wired USB extension commands (e.g. ui_lang, voice.*) */
+    } else if (!wireless && dispatch_extra_wired_hooks(cmd, v, &res)) {
+        /* additional wired USB extension commands (e.g. transit.*) */
     } else if (wireless && (!strcmp(cmd, "ui_lang") || !strncmp(cmd, "voice.", 6))) {
+        res = "error: wired USB only";
+    } else if (wireless && !strncmp(cmd, "transit.", 8)) {
         res = "error: wired USB only";
     } else {
         res = "error: unknown command or bad value";

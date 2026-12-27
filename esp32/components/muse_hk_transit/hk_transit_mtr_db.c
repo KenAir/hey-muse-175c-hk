@@ -109,16 +109,16 @@ static const hk_mtr_station_t s_drl[] = {
 #define ARR_LEN(a) (sizeof(a) / sizeof((a)[0]))
 
 static const hk_mtr_line_t s_lines[] = {
-    {"KTL", "觀塘綫",   0x00A651, s_ktl, ARR_LEN(s_ktl)},
-    {"TWL", "荃灣綫",   0xE2231A, s_twl, ARR_LEN(s_twl)},
-    {"ISL", "港島綫",   0x007DC5, s_isl, ARR_LEN(s_isl)},
-    {"TKL", "將軍澳綫", 0x7D499D, s_tkl, ARR_LEN(s_tkl)},
-    {"EAL", "東鐵綫",   0x53B7E8, s_eal, ARR_LEN(s_eal)},
-    {"TML", "屯馬綫",   0x9A3B26, s_tml, ARR_LEN(s_tml)},
-    {"TCL", "東涌綫",   0xF7943E, s_tcl, ARR_LEN(s_tcl)},
-    {"SIL", "南港島綫", 0xCBD300, s_sil, ARR_LEN(s_sil)},
-    {"AEL", "機場快綫", 0x00888A, s_ael, ARR_LEN(s_ael)},
-    {"DRL", "迪士尼綫", 0xF173AC, s_drl, ARR_LEN(s_drl)},
+    {"KTL", "觀塘線",   0x00A651, s_ktl, ARR_LEN(s_ktl)},
+    {"TWL", "荃灣線",   0xE2231A, s_twl, ARR_LEN(s_twl)},
+    {"ISL", "港島線",   0x007DC5, s_isl, ARR_LEN(s_isl)},
+    {"TKL", "將軍澳線", 0x7D499D, s_tkl, ARR_LEN(s_tkl)},
+    {"EAL", "東鐵線",   0x53B7E8, s_eal, ARR_LEN(s_eal)},
+    {"TML", "屯馬線",   0x9A3B26, s_tml, ARR_LEN(s_tml)},
+    {"TCL", "東涌線",   0xF7943E, s_tcl, ARR_LEN(s_tcl)},
+    {"SIL", "南港島線", 0xCBD300, s_sil, ARR_LEN(s_sil)},
+    {"AEL", "機場快線", 0x00888A, s_ael, ARR_LEN(s_ael)},
+    {"DRL", "迪士尼線", 0xF173AC, s_drl, ARR_LEN(s_drl)},
 };
 
 size_t hk_mtr_line_count(void)

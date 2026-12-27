@@ -223,3 +223,11 @@ char muse_voice_task_state(void);
 /* Since the voice task's last sign of life (a place in its loop, a mic read,
  * a speaker write, a delay or a rest slice), in ms; 0 before it starts. */
 uint32_t muse_voice_quiet_ms(void);
+
+#if CONFIG_MUSE_DICTATION_FIELD
+/* Short local-only dictation turn (never posted to Muse chat), run safely on
+ * voice_task. Invokes cb(ok, utf8_text) once the final transcript settles. */
+typedef void (*muse_voice_dictate_cb_t)(bool ok, const char *text);
+bool muse_voice_request_dictation(muse_voice_dictate_cb_t cb, uint32_t max_ms);
+void muse_voice_stop_dictation(void);
+#endif

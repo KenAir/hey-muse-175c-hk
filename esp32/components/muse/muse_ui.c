@@ -210,6 +210,15 @@ static bool s_note_listening;   /* a toggled note is recording: keep its face up
  * read from any task (single word, benign if briefly stale). */
 static volatile bool s_face_active = true;
 static lv_obj_t *s_face;
+#if CONFIG_MUSE_HK_TRANSIT
+static lv_obj_t *s_transit;    /* HK real-time transit page, between home and Settings */
+static const muse_transit_ui_ops_t *s_transit_ops;
+
+void muse_ui_set_transit_ops(const muse_transit_ui_ops_t *ops)
+{
+    s_transit_ops = ops;
+}
+#endif
 
 static void update_tileview_swipe(void)
 {
@@ -226,9 +235,15 @@ static void update_tileview_swipe(void)
 static void tile_changed_cb(lv_event_t *e)
 {
     lv_obj_t *tv = lv_event_get_target(e);
-    s_face_active = (lv_tileview_get_tile_active(tv) == s_face);
+    lv_obj_t *active = lv_tileview_get_tile_active(tv);
+    s_face_active = (active == s_face);
 #if CONFIG_MUSE_LATEST_REPLY
-    muse_latest_reply_set_visible(lv_tileview_get_tile_active(tv) == muse_latest_reply_tile());
+    muse_latest_reply_set_visible(active == muse_latest_reply_tile());
+#endif
+#if CONFIG_MUSE_HK_TRANSIT
+    if (s_transit && s_transit_ops && s_transit_ops->set_visible) {
+        s_transit_ops->set_visible(active == s_transit);
+    }
 #endif
 }
 
@@ -266,8 +281,9 @@ bool muse_ui_volume_swiping(void)
 static lv_obj_t *s_settings;
 static lv_obj_t *s_status;     /* the Status page, one swipe right of the home */
 /* Page dots, at most: the latest reply (CONFIG_MUSE_LATEST_REPLY), Status
- * (the v1.0 home), the face or home, Settings; s_ndots of them are made. */
-#define PAGE_DOTS 4
+ * (the v1.0 home), the face or home, HK Transit (CONFIG_MUSE_HK_TRANSIT),
+ * Settings; s_ndots of them are made. */
+#define PAGE_DOTS 5
 static lv_obj_t *s_dots[PAGE_DOTS];
 static int s_ndots;
 /* The v1.0 home: the reference layout on every full-layout touch
@@ -2804,22 +2820,20 @@ static void build_screen(void)
         lv_obj_set_style_bg_opa(s_tv, LV_OPA_COVER, 0);
         lv_obj_set_scrollbar_mode(s_tv, LV_SCROLLBAR_MODE_OFF);
         bool left_pages = s_home;   /* pages left of the face or home */
+        int col = 0;
 #if CONFIG_MUSE_LATEST_REPLY
         /* The latest reply first (column 0, muse_latest_reply.c); on the v1.0
          * home, Status between it and the home. */
         muse_latest_reply_build(s_tv, caption_font_for);
         left_pages = true;
-        if (s_home) {
-            s_status = lv_tileview_add_tile(s_tv, 1, 0, LV_DIR_HOR);
-        }
-        s_face = lv_tileview_add_tile(s_tv, s_home ? 2 : 1, 0, LV_DIR_HOR);
-#else
-        if (s_home) {
-            /* Status <- swipe right - home - swipe left -> Settings. */
-            s_status = lv_tileview_add_tile(s_tv, 0, 0, LV_DIR_RIGHT);
-        }
-        s_face = lv_tileview_add_tile(s_tv, s_home ? 1 : 0, 0, s_home ? LV_DIR_HOR : LV_DIR_RIGHT);
+        col = 1;
 #endif
+        if (s_home) {
+            s_status = lv_tileview_add_tile(s_tv, col, 0, col == 0 ? LV_DIR_RIGHT : LV_DIR_HOR);
+            col++;
+        }
+        s_face = lv_tileview_add_tile(s_tv, col, 0, col == 0 ? LV_DIR_RIGHT : LV_DIR_HOR);
+        col++;
         if (s_status) {
             lv_obj_set_scrollbar_mode(s_status, LV_SCROLLBAR_MODE_OFF);
             lv_obj_set_style_bg_color(s_status, lv_color_black(), 0);
@@ -2832,11 +2846,13 @@ static void build_screen(void)
          * shows as a different-coloured square around the character. */
         muse_theme_set_style_bg_color(s_face, lv_color_black(), 0);
         lv_obj_set_style_bg_opa(s_face, LV_OPA_COVER, 0);
-#if CONFIG_MUSE_LATEST_REPLY
-        s_settings = lv_tileview_add_tile(s_tv, s_home ? 3 : 2, 0, LV_DIR_LEFT);
-#else
-        s_settings = lv_tileview_add_tile(s_tv, s_home ? 2 : 1, 0, LV_DIR_LEFT);
+#if CONFIG_MUSE_HK_TRANSIT
+        if (s_transit_ops && s_transit_ops->build) {
+            s_transit = lv_tileview_add_tile(s_tv, col, 0, LV_DIR_HOR);
+            col++;
+        }
 #endif
+        s_settings = lv_tileview_add_tile(s_tv, col, 0, LV_DIR_LEFT);
         lv_obj_add_event_cb(s_tv, tile_changed_cb, LV_EVENT_VALUE_CHANGED, NULL);
         face = s_face;
         if (left_pages) {
@@ -3717,7 +3733,12 @@ static void build_overlays(void)
 #else
     const int latest = 0;
 #endif
-    s_ndots = s_tv ? latest + (s_home ? 3 : 2) : 0;
+#if CONFIG_MUSE_HK_TRANSIT
+    const int transit = s_transit ? 1 : 0;
+#else
+    const int transit = 0;
+#endif
+    s_ndots = s_tv ? latest + (s_home ? 3 : 2) + transit : 0;
     muse_home_geom_t dg;
     muse_home_geom(s_w, s_h, muse_board->round, muse_board->corner_px, &dg);
     for (int i = 0; i < s_ndots; i++) {
@@ -4064,18 +4085,31 @@ static void update_chrome(float now)
         /* A sub-page goes back with its own swipe; a hold that's talking
          * keeps the face still until release. */
         bool locked = muse_passcode_ui_locked_face();   /* locked: no Status, Settings or menus */
-        s_swipe_enabled = (!page || !subpage) && !muse_home_holding() && !call && !locked;
+        bool transit_sub = false;
+#if CONFIG_MUSE_HK_TRANSIT
+        transit_sub = (s_transit && active == s_transit && s_transit_ops &&
+                       s_transit_ops->in_subpage && s_transit_ops->in_subpage());
+#endif
+        s_swipe_enabled = (!page || !subpage) && !transit_sub && !muse_home_holding() && !call && !locked;
         update_tileview_swipe();   /* nor while the screen mic, a volume swipe or a toggled note holds it */
+#if CONFIG_MUSE_HK_TRANSIT
+        int t_off = s_transit ? 1 : 0;
+        int dot = page ? s_ndots - 1
+                : (s_transit && active == s_transit) ? s_ndots - 2
+                : active == s_face ? s_ndots - 2 - t_off
+                : (s_status && active == s_status) ? s_ndots - 3 - t_off : 0;
+#else
         int dot = page ? s_ndots - 1 : active == s_face ? s_ndots - 2 : active == s_status ? s_ndots - 3 : 0;
+#endif
         bool bench = muse_home_bench_shown();   /* the "Bench" mark takes their place */
-        int shown = dot * 2 + (page && subpage) + (locked ? 8 : 0) + (bench ? 16 : 0);
+        int shown = (dot << 4) | ((page && subpage) ? 1 : 0) | (locked ? 2 : 0) | (bench ? 4 : 0) | (transit_sub ? 8 : 0);
         if (shown != s_shown_page) {
             for (int i = 0; i < s_ndots; i++) {
                 muse_theme_set_style_bg_color(s_dots[i], lv_color_hex(i == dot ? COLOR_DOT_ON : COLOR_DOT_OFF), 0);
                 /* None on the Settings list either (the cards
                  * run to the bottom), nor on the locked face (its lock glyph
                  * takes their place, muse_home.c), nor while "Bench" shows. */
-                lv_obj_set_flag(s_dots[i], LV_OBJ_FLAG_HIDDEN, (page && (subpage || s_home)) || locked || bench);
+                lv_obj_set_flag(s_dots[i], LV_OBJ_FLAG_HIDDEN, (page && (subpage || s_home)) || locked || bench || transit_sub);
             }
             s_shown_page = shown;
         }
@@ -4089,6 +4123,11 @@ static void update_chrome(float now)
         bool reading = false;
 #if CONFIG_MUSE_LATEST_REPLY
         reading = active == muse_latest_reply_tile();
+#endif
+#if CONFIG_MUSE_HK_TRANSIT
+        if (s_transit && active == s_transit) {
+            reading = true;
+        }
 #endif
         if (active != s_face && !reading && ui_inactive_ms() > MENU_IDLE_CLOSE_MS) {
             muse_settings_ui_go_home();
@@ -5630,6 +5669,11 @@ esp_err_t muse_ui_start(void)
     } else {
         muse_menu_build(lv_screen_active(), s_w, s_h);
     }
+#if CONFIG_MUSE_HK_TRANSIT
+    if (s_transit && s_transit_ops && s_transit_ops->build) {
+        s_transit_ops->build(s_transit);
+    }
+#endif
     build_overlays();
     s_frame_timer = lv_timer_create(frame_tick, muse_board->frame_ms, NULL);
     lv_timer_create(mode_watch, MODE_WATCH_MS, NULL);
@@ -5664,6 +5708,13 @@ void muse_ui_goto(const char *page)
     lv_display_trigger_activity(NULL);   /* counts as a touch for the menu's 30 s close */
     if (!strcmp(page, "status") && s_status) {
         lv_tileview_set_tile(s_tv, s_status, LV_ANIM_OFF);
+#if CONFIG_MUSE_HK_TRANSIT
+    } else if (!strcmp(page, "transit") && s_transit) {
+        lv_tileview_set_tile(s_tv, s_transit, LV_ANIM_OFF);
+        if (s_transit_ops && s_transit_ops->set_visible) {
+            s_transit_ops->set_visible(true);
+        }
+#endif
     } else if (!strncmp(page, "settings", 8)) {
         lv_tileview_set_tile(s_tv, s_settings, LV_ANIM_OFF);
         muse_settings_ui_go_home();

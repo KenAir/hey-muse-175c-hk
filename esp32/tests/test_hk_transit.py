@@ -221,11 +221,11 @@ static void test_speech_and_voice_matcher(void)
     assert(strstr(speech, "九巴1A") != NULL);
     assert(strstr(speech, "即將到達") != NULL);
     assert(strstr(speech, "下一班11分鐘") != NULL);
-    assert(strstr(speech, "港鐵觀塘綫旺角站") != NULL);
+    assert(strstr(speech, "港鐵觀塘線旺角站") != NULL);
 
     /* Single-slot speech. */
     len = hk_transit_format_speech(&cfg.slots[0], etas, 1, speech, sizeof(speech));
-    assert(strstr(speech, "觀塘綫") != NULL && strstr(speech, "九巴1A") == NULL);
+    assert(strstr(speech, "觀塘線") != NULL && strstr(speech, "九巴1A") == NULL);
 
     /* Voice query matching. */
     hk_voice_query_t q;

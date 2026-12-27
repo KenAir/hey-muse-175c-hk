@@ -3594,6 +3594,15 @@ static void poll_ext_stt(int64_t t)
             turn_fail("DIDN'T CATCH THAT");
             return;
         }
+#if CONFIG_MUSE_DICTATION_FIELD
+        if (s_turn.dictate) {
+            s_turn.chat_posted = true;
+            dict_publish(s_turn.gen, s_ext_stt_text, true);
+            emit(MUSE_CHAT_EV_DONE, nullptr);
+            turn_finish();
+            return;
+        }
+#endif
         mark(M_SENT);
         post_chat(s_ext_stt_text);
         return;
@@ -4822,6 +4831,11 @@ static void dictate_begin(uint32_t gen)
         return;
     }
     s_turn.dictate = true;
+    if (const muse_stt_provider_t *stt = ext_stt_provider(); stt && stt->enabled() && stt->begin()) {
+        s_turn.ext_stt = true;
+        s_turn.phase = P_LISTEN;
+        return;
+    }
     char path[64];
     snprintf(path, sizeof(path), "/api/voice/dictation?sample_rate_hz=%d", DICT_RATE);
     s_turn.dict_id = open_stream(K_DICT, "POST", path, nullptr, "application/x-ndjson", nullptr, false);

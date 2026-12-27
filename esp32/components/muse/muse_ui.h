@@ -22,6 +22,9 @@
 
 #include "esp_err.h"
 #include "sdkconfig.h"
+#if CONFIG_MUSE_HK_TRANSIT && !CONFIG_MUSE_UI_FREEINK
+#include "lvgl.h"
+#endif
 
 /*
  * Bring up the display and build the UI: the avatar on the main tile,
@@ -138,6 +141,16 @@ void muse_ui_notify_hide(void);
 
 /* Bench testing, from any task: streams the screen over USB serial. */
 void muse_ui_request_snapshot(void);
+
+#if CONFIG_MUSE_HK_TRANSIT && !CONFIG_MUSE_UI_FREEINK
+typedef struct {
+    void (*build)(lv_obj_t *tile);
+    void (*set_visible)(bool visible);
+    bool (*in_subpage)(void);
+} muse_transit_ui_ops_t;
+
+void muse_ui_set_transit_ops(const muse_transit_ui_ops_t *ops);
+#endif
 /* The update card asks for its confirm press and is on show (muse_local_press_set_shown). Any task. */
 bool muse_ui_update_prompt_shown(void);
 /* A card that asks for a press or a code is up: pairing, an update, or the passcode keypad. Any task. */

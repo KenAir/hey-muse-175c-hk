@@ -411,6 +411,14 @@ static volatile bool s_monitor;
 static volatile float s_monitor_db = -100.0f;
 static volatile bool s_chirp;
 static volatile bool s_loopback;
+#if CONFIG_MUSE_DICTATION_FIELD
+static portMUX_TYPE s_dict_req_lock = portMUX_INITIALIZER_UNLOCKED;
+static volatile bool s_dict_req;
+static volatile bool s_dict_stop;
+static muse_voice_dictate_cb_t s_dict_cb;
+static uint32_t s_dict_max_ms = 4500;
+static void run_dictation_turn(void);
+#endif
 static volatile bool s_mp3test;
 #if CONFIG_CAPABILITIES_REGISTRY
 /* An app's tone (muse_voice_request_tone), waiting for the voice task. */
@@ -3527,6 +3535,9 @@ static void voice_task(void *arg)
              * wake task applies playback off. */
             bool rest = asleep && battery && !s_chirp && !s_mp3test && !s_loopback && !clip_queued() &&
                         !app_sound_waiting() && !client_playing() && !muse_wakeword_enabled();
+#if CONFIG_MUSE_DICTATION_FIELD
+            rest = rest && !s_dict_req;
+#endif
 #if CONFIG_MUSE_REALTIME_VOICE
             rest = rest && !call_waiting();   /* a call asked for (muse_input_call wakes this wait) starts now */
 #endif
@@ -3607,6 +3618,12 @@ static void voice_task(void *arg)
                 muse_wakeword_set_playback(false);
                 pre_reset();
             }
+#if CONFIG_MUSE_DICTATION_FIELD
+            if (s_dict_req) {
+                run_dictation_turn();
+                continue;
+            }
+#endif
 #if CONFIG_CAPABILITIES_REGISTRY
             /* After the bench sounds, under its own claim, not theirs: a client's reply that starts during it is held
              * for it (app_sound_cut), never refused busy. One started since the check keeps the speaker: the sound
@@ -4129,6 +4146,102 @@ void muse_voice_stop_tone(void)
 }
 #endif
 
+#if CONFIG_MUSE_DICTATION_FIELD
+static void run_dictation_turn(void)
+{
+    muse_voice_dictate_cb_t cb = NULL;
+    uint32_t max_ms = 4500;
+    taskENTER_CRITICAL(&s_dict_req_lock);
+    cb = s_dict_cb;
+    max_ms = s_dict_max_ms;
+    s_dict_req = false;
+    s_dict_stop = false;
+    taskEXIT_CRITICAL(&s_dict_req_lock);
+
+    if (!cb) {
+        return;
+    }
+    if (max_ms < 1000) max_ms = 1000;
+    if (max_ms > 8000) max_ms = 8000;
+
+    muse_wifi_power(MUSE_WIFI_FULL);
+    claim_audio(true);
+    muse_wakeword_set_playback(true);
+    muse_audio_chirp(1);
+    muse_wakeword_set_playback(false);
+
+    if (!muse_dictate_begin()) {
+        claim_audio(false);
+        cb(false, "");
+        return;
+    }
+
+    int64_t t_start = esp_timer_get_time();
+    int64_t max_us = (int64_t)max_ms * 1000;
+    bool heard_speech = false;
+    int64_t last_voice_us = t_start;
+    int speech_chunks = 0;
+
+    while (!s_dict_stop && (esp_timer_get_time() - t_start) < max_us) {
+        if (muse_audio_read(s_chunk, MUSE_AUDIO_CHUNK) != ESP_OK) {
+            vTaskDelay(pdMS_TO_TICKS(10));
+            continue;
+        }
+        muse_chat_turn_audio(s_chunk, MUSE_AUDIO_CHUNK);
+
+        /* Simple RMS-like peak energy detector for 1.0 s trailing silence auto-stop. */
+        int32_t peak = 0;
+        for (size_t i = 0; i < MUSE_AUDIO_CHUNK; i++) {
+            int32_t v = s_chunk[i] < 0 ? -s_chunk[i] : s_chunk[i];
+            if (v > peak) peak = v;
+        }
+        int64_t now_us = esp_timer_get_time();
+        if (peak > 900) {
+            speech_chunks++;
+            if (speech_chunks >= 8) {
+                heard_speech = true;
+            }
+            last_voice_us = now_us;
+        } else if (heard_speech && (now_us - last_voice_us) >= 1000000LL) {
+            break;
+        }
+    }
+
+    muse_chat_turn_end();
+    muse_wakeword_set_playback(true);
+    muse_audio_chirp(0);
+    muse_wakeword_set_playback(false);
+
+    /* Wait up to 5.5 s for final dictation transcript event. */
+    int64_t wait_end = esp_timer_get_time() + 5500000LL;
+    bool ok = false;
+    char ev_txt[128];
+    while (esp_timer_get_time() < wait_end) {
+        muse_chat_ev_t ev = muse_chat_turn_event(ev_txt, sizeof(ev_txt));
+        if (ev == MUSE_CHAT_EV_DONE) {
+            ok = true;
+            break;
+        }
+        if (ev == MUSE_CHAT_EV_ERROR) {
+            ok = false;
+            break;
+        }
+        vTaskDelay(pdMS_TO_TICKS(20));
+    }
+
+    char out_text[256];
+    out_text[0] = '\0';
+    bool is_final = false;
+    (void)muse_dictation_text(out_text, sizeof(out_text), &is_final);
+    if (!ok) {
+        muse_chat_turn_cancel();
+    }
+    claim_audio(false);
+    pre_reset();
+    cb(ok && out_text[0] != '\0', out_text);
+}
+#endif
+
 void muse_voice_request_loopback(void)
 {
     s_loopback = true;
@@ -4140,6 +4253,34 @@ void muse_voice_request_mp3test(void)
     s_mp3test = true;
     muse_state_nudge();
 }
+
+#if CONFIG_MUSE_DICTATION_FIELD
+bool muse_voice_request_dictation(muse_voice_dictate_cb_t cb, uint32_t max_ms)
+{
+    if (!cb || !s_voice_task || !muse_board->audio_init) {
+        return false;
+    }
+    bool accepted = false;
+    taskENTER_CRITICAL(&s_dict_req_lock);
+    if (!s_dict_req) {
+        s_dict_cb = cb;
+        s_dict_max_ms = max_ms ? max_ms : 4500;
+        s_dict_stop = false;
+        s_dict_req = true;
+        accepted = true;
+    }
+    taskEXIT_CRITICAL(&s_dict_req_lock);
+    if (accepted) {
+        muse_state_nudge();
+    }
+    return accepted;
+}
+
+void muse_voice_stop_dictation(void)
+{
+    s_dict_stop = true;
+}
+#endif
 
 #if CONFIG_MUSE_SOUND_PLAY
 bool muse_voice_clip_supported(void)
