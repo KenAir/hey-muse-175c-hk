@@ -44,6 +44,9 @@ const MIN_FRAME_MS = 20;
 const MAX_FRAME_MS = 5000;
 const MAX_ACTION_MS = 30000;
 const VALID_ACTION_IDS = new Set(Object.values(ACTION_IDS));
+const ACTION_ID_TO_NAME = Object.freeze(
+  Object.fromEntries(Object.entries(ACTION_IDS).map(([name, id]) => [id, name])),
+);
 const HEX_KEY_RE = /^[0-9a-fA-F]{64}$/;
 
 // Precomputed IEEE CRC32 lookup table (reflected polynomial 0xEDB88320).
@@ -824,4 +827,208 @@ export function bindPack(pack, pairingKeyHex) {
   const view = new DataView(out.buffer);
   view.setUint32(60, crc32(out.subarray(0, 60)), true);
   return out;
+}
+
+function decodeFramePayload(payload, width, height, paletteCount) {
+  if (!Number.isInteger(paletteCount) || paletteCount < 1 || paletteCount > 64) {
+    throw new Error("invalid_palette_count");
+  }
+  const pixelCount = width * height;
+  const expectedSize = paletteCount * 2 + pixelCount * 2;
+  if (payload.length !== expectedSize) {
+    throw new Error("invalid_frame_payload_size");
+  }
+  const view = new DataView(payload.buffer, payload.byteOffset, payload.byteLength);
+  const paletteRgb = new Array(paletteCount);
+  for (let i = 0; i < paletteCount; i++) {
+    paletteRgb[i] = rgb565To888(view.getUint16(i * 2, true));
+  }
+  const indexOffset = paletteCount * 2;
+  const alphaOffset = indexOffset + pixelCount;
+  const rgba = new Uint8ClampedArray(pixelCount * 4);
+  let hasOpaque = false;
+  for (let i = 0; i < pixelCount; i++) {
+    const idx = payload[indexOffset + i];
+    if (idx >= paletteCount) {
+      throw new Error("invalid_palette_index");
+    }
+    const alpha = payload[alphaOffset + i];
+    if (alpha > 0) {
+      hasOpaque = true;
+      const [r, g, b] = paletteRgb[idx];
+      const o = i * 4;
+      rgba[o] = r;
+      rgba[o + 1] = g;
+      rgba[o + 2] = b;
+      rgba[o + 3] = alpha;
+    }
+  }
+  if (!hasOpaque) {
+    throw new Error("blank_image");
+  }
+  return rgba;
+}
+
+/**
+ * Decode and strictly validate an MSPIX01 or MSPIX02 binary pack into RGBA frames.
+ * @param {Uint8Array} pack
+ * @returns {{
+ *   format: "MSPIX01" | "MSPIX02",
+ *   width: number,
+ *   height: number,
+ *   byteLength: number,
+ *   sourceKeyHex: string,
+ *   actions: Array<{
+ *     actionId: number,
+ *     name: string,
+ *     loop: boolean,
+ *     frames: Array<{ durationMs: number, rgba: Uint8ClampedArray }>,
+ *   }>,
+ * }}
+ */
+export function decodeMspix(pack) {
+  if (!(pack instanceof Uint8Array) || pack.length < HEADER_SIZE || pack.length > MAX_PACK_BYTES) {
+    throw new Error("invalid_pack_size");
+  }
+  const isV1 = hasMagic(pack, MAGIC_V1);
+  const isV2 = hasMagic(pack, MAGIC_V2);
+  if (!isV1 && !isV2) {
+    throw new Error("invalid_pack_header");
+  }
+  const view = new DataView(pack.buffer, pack.byteOffset, pack.byteLength);
+  const totalSize = view.getUint32(8, true);
+  if (totalSize !== pack.length) {
+    throw new Error("invalid_pack_size");
+  }
+  const width = view.getUint16(12, true);
+  const height = view.getUint16(14, true);
+  if (width < MIN_EDGE || width > MAX_EDGE || height < MIN_EDGE || height > MAX_EDGE) {
+    throw new Error("invalid_dimensions");
+  }
+  const count = view.getUint16(16, true);
+  const flags = view.getUint16(18, true);
+  const capabilities = view.getUint32(20, true);
+  if (flags !== 0 || capabilities !== CAPABILITIES) {
+    throw new Error("invalid_pack_header");
+  }
+  const payloadCrc = view.getUint32(56, true);
+  const headerCrc = view.getUint32(60, true);
+  if (headerCrc !== crc32(pack.subarray(0, 60)) || payloadCrc !== crc32(pack.subarray(HEADER_SIZE))) {
+    throw new Error("invalid_pack_crc");
+  }
+  let sourceKeyHex = "";
+  for (let i = 24; i < 56; i++) {
+    sourceKeyHex += pack[i].toString(16).padStart(2, "0");
+  }
+
+  if (isV1) {
+    const rgba = decodeFramePayload(pack.subarray(HEADER_SIZE), width, height, count);
+    return {
+      format: "MSPIX01",
+      width,
+      height,
+      byteLength: pack.length,
+      sourceKeyHex,
+      actions: [
+        {
+          actionId: ACTION_IDS.idle,
+          name: "idle",
+          loop: true,
+          frames: [{ durationMs: 1000, rgba }],
+        },
+      ],
+    };
+  }
+
+  if (count < 1 || count > MAX_ACTIONS) {
+    throw new Error("invalid_actions");
+  }
+  const actions = [];
+  const seenIds = new Set();
+  let offset = HEADER_SIZE;
+  let totalFrames = 0;
+
+  for (let a = 0; a < count; a++) {
+    if (offset + ACTION_HEADER_SIZE > pack.length) {
+      throw new Error("invalid_pack_size");
+    }
+    const actionId = view.getUint16(offset, true);
+    const aFlags = view.getUint16(offset + 2, true);
+    const frameCount = view.getUint16(offset + 4, true);
+    const reserved = view.getUint16(offset + 6, true);
+    offset += ACTION_HEADER_SIZE;
+
+    if (!VALID_ACTION_IDS.has(actionId) || seenIds.has(actionId)) {
+      throw new Error("invalid_action");
+    }
+    if ((aFlags !== 0 && aFlags !== 1) || reserved !== 0) {
+      throw new Error("invalid_action_loop");
+    }
+    const loop = aFlags === 1;
+    if (actionId === ACTION_IDS.idle && !loop) {
+      throw new Error("idle_must_loop");
+    }
+    if (frameCount < 1 || frameCount > MAX_ACTION_FRAMES) {
+      throw new Error("invalid_action_frames");
+    }
+    seenIds.add(actionId);
+
+    const frames = [];
+    let durationTotal = 0;
+    for (let f = 0; f < frameCount; f++) {
+      if (totalFrames >= MAX_TOTAL_FRAMES) {
+        throw new Error("animation_frame_count_exceeded");
+      }
+      if (offset + FRAME_HEADER_SIZE > pack.length) {
+        throw new Error("invalid_pack_size");
+      }
+      const durationMs = view.getUint16(offset, true);
+      const paletteCount = view.getUint16(offset + 2, true);
+      const payloadSize = view.getUint32(offset + 4, true);
+      const frameCrc = view.getUint32(offset + 8, true);
+      offset += FRAME_HEADER_SIZE;
+
+      if (durationMs < MIN_FRAME_MS || durationMs > MAX_FRAME_MS) {
+        throw new Error("invalid_frame_duration");
+      }
+      durationTotal += durationMs;
+      if (durationTotal > MAX_ACTION_MS) {
+        throw new Error("action_duration_exceeded");
+      }
+      if (offset + payloadSize > pack.length) {
+        throw new Error("invalid_pack_size");
+      }
+      const framePayload = pack.subarray(offset, offset + payloadSize);
+      offset += payloadSize;
+      if (crc32(framePayload) !== frameCrc) {
+        throw new Error("invalid_frame_crc");
+      }
+      const rgba = decodeFramePayload(framePayload, width, height, paletteCount);
+      frames.push({ durationMs, rgba });
+      totalFrames++;
+    }
+
+    actions.push({
+      actionId,
+      name: ACTION_ID_TO_NAME[actionId],
+      loop,
+      frames,
+    });
+  }
+
+  if (offset !== pack.length) {
+    throw new Error("invalid_pack_size");
+  }
+  if (!seenIds.has(ACTION_IDS.idle)) {
+    throw new Error("idle_action_required");
+  }
+
+  return {
+    format: "MSPIX02",
+    width,
+    height,
+    byteLength: pack.length,
+    sourceKeyHex,
+    actions,
+  };
 }

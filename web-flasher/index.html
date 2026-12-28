@@ -177,14 +177,58 @@ limitations under the License.
       .avatar-studio { grid-template-columns: 1fr; }
     }
     .avatar-tabs { display: flex; flex-wrap: wrap; gap: 0.5rem; margin-bottom: 0.85rem; }
+    .avatar-subtabs { display: flex; flex-wrap: wrap; gap: 0.4rem; margin-bottom: 0.75rem; }
+    .avatar-subtabs button[aria-pressed="true"] { background: var(--accent); color: var(--accent-text); }
     .avatar-panel { padding: 0.75rem 0.9rem; background: var(--sub-bg); border-radius: 10px; }
     .avatar-panel .field:first-child { margin-top: 0; }
+    .avatar-ai-box {
+      border: 1px solid var(--line); border-radius: 10px; padding: 0.65rem 0.8rem;
+      background: var(--card); margin-bottom: 0.8rem;
+    }
+    .avatar-ai-box > summary { cursor: pointer; font-weight: 600; font-size: 0.94rem; }
+    .avatar-ai-box textarea {
+      width: 100%; min-height: 7.2rem; resize: vertical; margin-top: 0.25rem;
+      font: 0.8rem/1.45 ui-monospace, SFMono-Regular, Menlo, monospace;
+      padding: 0.5rem 0.6rem; border: 1px solid var(--line); border-radius: 8px;
+      background: var(--bg); color: var(--text);
+    }
+    .avatar-ai-actions { display: flex; flex-wrap: wrap; gap: 0.4rem; margin-top: 0.55rem; }
     .avatar-dropzone {
       border: 2px dashed var(--line); border-radius: 10px; padding: 0.85rem;
       background: var(--bg); transition: border-color 0.15s, background 0.15s;
     }
     .avatar-dropzone.dragover { border-color: var(--accent); background: var(--sub-bg); }
     .avatar-dropzone input[type="file"] { width: 100%; margin-top: 0.5rem; font: inherit; font-size: 0.875rem; }
+    .avatar-slot-grid {
+      display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 0.5rem;
+      margin: 0.6rem 0 0.75rem;
+    }
+    @media (max-width: 480px) {
+      .avatar-slot-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+    }
+    .avatar-slot-card {
+      display: flex; flex-direction: column; align-items: center; gap: 0.25rem;
+      padding: 0.5rem 0.35rem; border: 1.5px solid var(--line); border-radius: 10px;
+      background: var(--card); cursor: pointer; text-align: center;
+      transition: border-color 0.15s, background 0.15s;
+    }
+    .avatar-slot-card:hover, .avatar-slot-card.dragover { border-color: var(--accent); }
+    .avatar-slot-card.active { border-color: var(--accent); box-shadow: 0 0 0 1px var(--accent); }
+    .avatar-slot-thumb {
+      width: 56px; height: 56px; border-radius: 50%; background: #0a0c10;
+      border: 2px solid #3a404c; image-rendering: pixelated; image-rendering: crisp-edges;
+    }
+    .avatar-slot-name { font-size: 0.84rem; font-weight: 600; }
+    .avatar-slot-meta { font-size: 0.74rem; color: var(--muted); }
+    .avatar-slot-clear {
+      font: inherit; font-size: 0.72rem; padding: 0.1rem 0.4rem; border-radius: 6px;
+      border: 1px solid var(--line); background: var(--sub-bg); color: var(--text); cursor: pointer;
+    }
+    .avatar-mspix-banner {
+      padding: 0.7rem 0.85rem; border: 1px solid var(--accent); border-radius: 10px;
+      background: var(--card); margin-bottom: 0.75rem;
+      display: flex; flex-direction: column; gap: 0.45rem; align-items: flex-start;
+    }
     .avatar-preview-col { display: flex; flex-direction: column; align-items: center; gap: 0.7rem; }
     .avatar-bezel {
       width: 220px; height: 220px; border-radius: 50%;
@@ -674,7 +718,7 @@ limitations under the License.
           <div class="avatar-controls">
             <div class="avatar-tabs" role="tablist">
               <button id="avatar-tab-pet" class="button small" type="button" role="tab" aria-selected="true" aria-controls="avatar-pet-panel" data-i18n="avatar.tabPet">電子寵物換衫</button>
-              <button id="avatar-tab-upload" class="button secondary small" type="button" role="tab" aria-selected="false" aria-controls="avatar-upload-panel" data-i18n="avatar.tabUpload">DIY 上傳自己圖片</button>
+              <button id="avatar-tab-upload" class="button secondary small" type="button" role="tab" aria-selected="false" aria-controls="avatar-upload-panel" data-i18n="avatar.tabUpload">DIY 自訂造型 / 匯入</button>
             </div>
 
             <div class="avatar-panel" id="avatar-pet-panel" role="tabpanel" aria-labelledby="avatar-tab-pet">
@@ -715,33 +759,90 @@ limitations under the License.
             </div>
 
             <div class="avatar-panel" id="avatar-upload-panel" role="tabpanel" aria-labelledby="avatar-tab-upload" hidden>
-              <div id="avatar-dropzone" class="avatar-dropzone">
-                <p class="note" data-i18n="avatar.dropHint">拖放 PNG / JPEG / WebP 圖片到此處，或按下方按鈕揀選檔案。</p>
-                <label class="field" for="avatar-file" data-i18n="avatar.fileLabel">揀選圖片檔案</label>
-                <input id="avatar-file" type="file" accept="image/png,image/jpeg,image/webp">
+              <div class="avatar-subtabs" role="group">
+                <button id="avatar-diy-multi" class="button small" type="button" aria-pressed="true" data-i18n="avatar.diyMulti">6 動作互動（MSPIX02，推薦）</button>
+                <button id="avatar-diy-single" class="button secondary small" type="button" aria-pressed="false" data-i18n="avatar.diySingle">單張靜態圖（MSPIX01）</button>
+                <button id="avatar-import-btn" class="button secondary small" type="button" data-i18n="avatar.importMspix">📂 匯入 .mspix 檔</button>
+                <input id="avatar-mspix-file" type="file" accept=".mspix,application/octet-stream" hidden>
+                <input id="avatar-slot-file" type="file" accept="image/png,image/jpeg,image/webp" hidden>
               </div>
 
-              <label class="field" for="avatar-profile" data-i18n="avatar.profileLabel">解析度</label>
-              <select id="avatar-profile">
-                <option value="96" selected data-i18n="avatar.profile.96">96×96 精細推薦（約 18 KB）</option>
-                <option value="64" data-i18n="avatar.profile.64">64×64 復古像素（約 8 KB）</option>
-              </select>
+              <div id="avatar-mspix-banner" class="avatar-mspix-banner" hidden>
+                <p id="avatar-mspix-summary" class="note"></p>
+                <button id="avatar-mspix-clear" class="button secondary small" type="button" data-i18n="avatar.mspixClear">清除匯入並返回 DIY</button>
+              </div>
 
-              <label class="field" for="avatar-colors" data-i18n="avatar.colorsLabel">色彩數量</label>
-              <select id="avatar-colors">
-                <option value="48" selected data-i18n="avatar.colors.48">48 色（推薦）</option>
-                <option value="64" data-i18n="avatar.colors.64">64 色（最高畫質）</option>
-                <option value="24" data-i18n="avatar.colors.24">24 色（復古）</option>
-              </select>
+              <div id="avatar-diy-workspace">
+                <details id="avatar-ai-box" class="avatar-ai-box" open>
+                  <summary data-i18n="avatar.aiHeading">✨ AI 生圖咒語產生器（一式 6 套 3×2 表情圖）</summary>
+                  <label class="field" for="avatar-ai-subject" data-i18n="avatar.aiSubjectLabel">角色主題</label>
+                  <input id="avatar-ai-subject" type="text" placeholder="例如：可愛柴犬、戴漁夫帽的橘貓、香港菠蘿包精靈">
 
-              <label class="field" for="avatar-fit" data-i18n="avatar.fitLabel">縮放裁切方式</label>
-              <select id="avatar-fit">
-                <option value="contain" selected data-i18n="avatar.fit.contain">完整置中（不裁切）</option>
-                <option value="cover" data-i18n="avatar.fit.cover">填滿圓形螢幕</option>
-              </select>
+                  <label class="field" for="avatar-ai-style" data-i18n="avatar.aiStyleLabel">畫風</label>
+                  <select id="avatar-ai-style">
+                    <option value="sticker" selected data-i18n="avatar.aiStyle.sticker">可愛貼圖風（推薦，最清晰）</option>
+                    <option value="pixel" data-i18n="avatar.aiStyle.pixel">復古像素風（像內建寵物）</option>
+                    <option value="clay" data-i18n="avatar.aiStyle.clay">Q 版 3D 盲盒公仔風</option>
+                  </select>
 
-              <label class="checkbox"><input type="checkbox" id="avatar-remove-white" checked> <span data-i18n="avatar.removeWhite">一鍵自動去白底（保留公仔內部白色）</span></label>
-              <label class="checkbox"><input type="checkbox" id="avatar-dither" checked> <span data-i18n="avatar.dither">抖動柔順漸層（Dither）</span></label>
+                  <label class="field" for="avatar-ai-prompt" data-i18n="avatar.aiPromptLabel">Prompt 預設模板（可自行修改）</label>
+                  <textarea id="avatar-ai-prompt" rows="6" spellcheck="false"></textarea>
+
+                  <div class="avatar-ai-actions">
+                    <button id="avatar-ai-gemini" class="button small" type="button" data-i18n="avatar.aiGemini">✨ 複製咒語並開 Gemini 生圖</button>
+                    <button id="avatar-ai-chatgpt" class="button secondary small" type="button" data-i18n="avatar.aiChatgpt">🚀 一鍵帶入 ChatGPT 生圖</button>
+                    <button id="avatar-ai-copy" class="button secondary small" type="button" data-i18n="avatar.aiCopy">複製咒語</button>
+                    <button id="avatar-ai-reset" class="button secondary small" type="button" data-i18n="avatar.aiReset">重設模板</button>
+                  </div>
+                  <p id="avatar-ai-status" class="note" role="status"></p>
+                </details>
+
+                <div id="avatar-dropzone" class="avatar-dropzone">
+                  <p id="avatar-drop-hint" class="note" data-i18n="avatar.dropHintMulti">拖放整張 3×2 表情圖（自動切 6 格）或本機 .mspix 檔到此處，或按下方按鈕揀選檔案。</p>
+                  <label class="field" for="avatar-file" data-i18n="avatar.fileLabel">揀選圖片檔案</label>
+                  <input id="avatar-file" type="file" accept="image/png,image/jpeg,image/webp,.mspix">
+                </div>
+
+                <div id="avatar-slots-wrap">
+                  <p class="note" data-i18n="avatar.slotsHint">上方拖入 3×2 圖紙會自動填滿這 6 格；你也可以直接點選或拖放圖片到任意一格單獨上傳／替換。</p>
+                  <div id="avatar-action-slots" class="avatar-slot-grid"></div>
+                </div>
+
+                <div id="avatar-single-profile-wrap" hidden>
+                  <label class="field" for="avatar-profile" data-i18n="avatar.profileLabel">解析度</label>
+                  <select id="avatar-profile">
+                    <option value="96" selected data-i18n="avatar.profile.96">96×96 精細推薦（約 18 KB）</option>
+                    <option value="64" data-i18n="avatar.profile.64">64×64 復古像素（約 8 KB）</option>
+                  </select>
+                </div>
+
+                <div id="avatar-multi-profile-wrap">
+                  <label class="field" for="avatar-multi-profile" data-i18n="avatar.profileLabel">解析度</label>
+                  <select id="avatar-multi-profile">
+                    <option value="64" selected data-i18n="avatar.multiProfile.64">64×64 精細推薦（6 動作約 49 KB）</option>
+                    <option value="48" data-i18n="avatar.multiProfile.48">48×48 輕巧像素（6 動作約 28 KB）</option>
+                  </select>
+                </div>
+
+                <label class="field" for="avatar-colors" data-i18n="avatar.colorsLabel">色彩數量</label>
+                <select id="avatar-colors">
+                  <option value="48" selected data-i18n="avatar.colors.48">48 色（推薦）</option>
+                  <option value="64" data-i18n="avatar.colors.64">64 色（最高畫質）</option>
+                  <option value="24" data-i18n="avatar.colors.24">24 色（復古）</option>
+                </select>
+
+                <div id="avatar-fit-wrap" hidden>
+                  <label class="field" for="avatar-fit" data-i18n="avatar.fitLabel">縮放裁切方式</label>
+                  <select id="avatar-fit">
+                    <option value="contain" selected data-i18n="avatar.fit.contain">完整置中（不裁切）</option>
+                    <option value="cover" data-i18n="avatar.fit.cover">填滿圓形螢幕</option>
+                  </select>
+                </div>
+
+                <label class="checkbox"><input type="checkbox" id="avatar-remove-white" checked> <span data-i18n="avatar.removeWhite">一鍵自動去白底（保留公仔內部白色）</span></label>
+                <label class="checkbox"><input type="checkbox" id="avatar-remove-holes"> <span data-i18n="avatar.removeHoles">清除封閉白縫（例：尾巴／手臂間隙；白色寵物建議唔好勾）</span></label>
+                <label class="checkbox"><input type="checkbox" id="avatar-dither"> <span data-i18n="avatar.dither">抖動柔順漸層（Dither）</span></label>
+              </div>
             </div>
 
             <div class="button-row">
@@ -764,6 +865,7 @@ limitations under the License.
               <button type="button" class="button secondary small" data-avatar-action="listening" aria-pressed="false" data-i18n="avatar.action.listening">聆聽</button>
               <button type="button" class="button secondary small" data-avatar-action="thinking" aria-pressed="false" data-i18n="avatar.action.thinking">思考</button>
               <button type="button" class="button secondary small" data-avatar-action="speaking" aria-pressed="false" data-i18n="avatar.action.speaking">說話</button>
+              <button type="button" class="button secondary small" data-avatar-action="happy" aria-pressed="false" data-i18n="avatar.action.happy">開心</button>
               <button type="button" class="button secondary small" data-avatar-action="tap" aria-pressed="false" data-i18n="avatar.action.tap">輕拍</button>
             </div>
             <p class="note avatar-pack-info" id="avatar-upload-preview-note" hidden data-i18n="avatar.uploadPreviewNote">靜態圖片預覽（裝置上會隨狀態顯示呼吸及動作特效）</p>

@@ -39,8 +39,20 @@ import {
 import {
   LocalizedError, hasString, initLanguage, language, message, render, renderRich, setLanguage, t, translatePage,
 } from "./i18n.js";
-import { encodeMspix01, quantizeFrame, removeWhiteBackground } from "./avatar-pack.js";
+import { decodeMspix, encodeMspix01, quantizeFrame } from "./avatar-pack.js";
 import { compilePetPack } from "./avatar-pets.js";
+import {
+  GEMINI_URL,
+  SHEET_ACTIONS,
+  buildAvatarPrompt,
+  buildChatGptUrl,
+  compileActionSlots,
+  isMspixBytes,
+  prepareFrameRgba,
+  sliceSpriteSheet3x2,
+  syncStyleInPrompt,
+  syncSubjectInPrompt,
+} from "./avatar-studio.js";
 import { AvatarUploadSession } from "./avatar-upload.js";
 import {
   TRANSIT_SLOTS_PER_PROFILE,
@@ -962,8 +974,10 @@ const renderSettings = () => {
     if ($(id)) $(id).disabled = usbBlocked;
   }
   for (const id of ["avatar-pet", "avatar-hat", "avatar-wear", "avatar-palette", "avatar-file",
-    "avatar-profile", "avatar-colors", "avatar-fit", "avatar-remove-white", "avatar-dither",
-    "avatar-tab-pet", "avatar-tab-upload"]) {
+    "avatar-profile", "avatar-multi-profile", "avatar-colors", "avatar-fit",
+    "avatar-remove-white", "avatar-remove-holes", "avatar-dither",
+    "avatar-tab-pet", "avatar-tab-upload", "avatar-diy-multi", "avatar-diy-single",
+    "avatar-import-btn", "avatar-mspix-clear"]) {
     if ($(id)) $(id).disabled = avatarRunning;
   }
   $("settings-holds-port").hidden = $("settings-holds-token").hidden =
@@ -1517,30 +1531,32 @@ $("clear-all-keys")?.addEventListener("click", () => {
 redraws.push(renderVoiceFields);
 renderVoiceFields();
 
-// ---- Step 5: Muse Avatar Studio (Pet Wardrobe / DIY Image Upload) ----------
+// ---- Step 5: Muse Avatar Studio (Pet Wardrobe / DIY AI Studio / .mspix Import) ----
 let avatarMode = "pet";
+let avatarDiySubMode = "multi";
 let avatarAction = "idle";
 let avatarPackFormat = "";
 let avatarPackFilename = "muse-avatar.mspix";
-let avatarPetActions = null;
-let avatarPetFrameIdx = 0;
-let avatarPetTimer = null;
-let avatarUploadedImage = null;
-let avatarUploadRgba = null;
+let avatarPreviewActions = null;
+let avatarPreviewWidth = 48;
+let avatarPreviewHeight = 48;
+let avatarFrameIdx = 0;
+let avatarAnimTimer = null;
+let avatarSingleSource = null;
+let avatarSlots = Object.fromEntries(SHEET_ACTIONS.map((a) => [a, null]));
+let avatarSheetMaxSide = 0;
+let avatarPendingSlotAction = "idle";
+let avatarImportedMspix = null;
+let avatarAiStatusMsg = null;
 
 const stopAvatarAnimation = () => {
-  if (avatarPetTimer !== null) {
-    clearTimeout(avatarPetTimer);
-    avatarPetTimer = null;
+  if (avatarAnimTimer !== null) {
+    clearTimeout(avatarAnimTimer);
+    avatarAnimTimer = null;
   }
 };
-const getPreviewContext = () => {
-  const canvas = $("avatar-preview");
-  return canvas?.getContext ? canvas.getContext("2d") : null;
-};
-const drawRgbaToPreview = (rgba, width, height) => {
-  const canvas = $("avatar-preview");
-  const ctx = getPreviewContext();
+const drawRgbaToCanvas = (canvas, rgba, width, height) => {
+  const ctx = canvas?.getContext ? canvas.getContext("2d") : null;
   if (!canvas || !ctx || typeof ctx.clearRect !== "function" || typeof ctx.drawImage !== "function") return;
   ctx.clearRect(0, 0, canvas.width, canvas.height);
   if (!rgba) return;
@@ -1555,6 +1571,9 @@ const drawRgbaToPreview = (rgba, width, height) => {
   offCtx.putImageData(imgData, 0, 0);
   ctx.imageSmoothingEnabled = false;
   ctx.drawImage(off, 0, 0, canvas.width, canvas.height);
+};
+const drawRgbaToPreview = (rgba, width, height) => {
+  drawRgbaToCanvas($("avatar-preview"), rgba, width, height);
 };
 const quantizedToRgba = (palette, indices, alpha, width, height) => {
   const out = new Uint8ClampedArray(width * height * 4);
@@ -1573,22 +1592,34 @@ const quantizedToRgba = (palette, indices, alpha, width, height) => {
   }
   return out;
 };
-const currentPetActionFrames = () => {
-  if (!avatarPetActions?.length) return [];
-  const hit = avatarPetActions.find((a) => a.name === avatarAction) ?? avatarPetActions.find((a) => a.name === "idle");
+const resolvePreviewActionFrames = (actions, wanted) => {
+  if (!actions?.length) return [];
+  const byName = (name) => actions.find((a) => a.name === name);
+  let hit = byName(wanted);
+  if (!hit && wanted === "happy") hit = byName("tap");
+  if (!hit && wanted === "tap") hit = byName("happy");
+  if (!hit) hit = byName("idle") ?? actions[0];
   return hit?.frames ?? [];
 };
-const scheduleNextPetFrame = () => {
+const scheduleNextAvatarFrame = () => {
   stopAvatarAnimation();
-  if (avatarMode !== "pet" || !getPreviewContext()) return;
-  const frames = currentPetActionFrames();
-  if (!frames.length) return;
-  const frame = frames[avatarPetFrameIdx % frames.length];
-  drawRgbaToPreview(frame.rgba, 48, 48);
+  const canvas = $("avatar-preview");
+  if (!canvas?.getContext) return;
+  if (!avatarPreviewActions?.length) {
+    drawRgbaToPreview(null, 1, 1);
+    return;
+  }
+  const frames = resolvePreviewActionFrames(avatarPreviewActions, avatarAction);
+  if (!frames.length) {
+    drawRgbaToPreview(null, 1, 1);
+    return;
+  }
+  const frame = frames[avatarFrameIdx % frames.length];
+  drawRgbaToPreview(frame.rgba, avatarPreviewWidth, avatarPreviewHeight);
   if (frames.length > 1) {
-    avatarPetTimer = setTimeout(() => {
-      avatarPetFrameIdx = (avatarPetFrameIdx + 1) % frames.length;
-      scheduleNextPetFrame();
+    avatarAnimTimer = setTimeout(() => {
+      avatarFrameIdx = (avatarFrameIdx + 1) % frames.length;
+      scheduleNextAvatarFrame();
     }, frame.durationMs);
   }
 };
@@ -1606,8 +1637,127 @@ const renderAvatarPackInfo = () => {
     kb: (avatarPack.byteLength / 1024).toFixed(1),
   });
 };
+const renderActionSlots = () => {
+  const grid = $("avatar-action-slots");
+  if (!grid || typeof grid.replaceChildren !== "function") return;
+  const cards = [];
+  for (const action of SHEET_ACTIONS) {
+    const card = document.createElement("div");
+    card.className = `avatar-slot-card${avatarAction === action && avatarMode === "upload" && avatarDiySubMode === "multi" ? " active" : ""}`;
+    card.setAttribute("role", "button");
+    card.setAttribute("tabindex", "0");
+
+    const thumb = document.createElement("canvas");
+    thumb.width = 56;
+    thumb.height = 56;
+    thumb.className = "avatar-slot-thumb";
+
+    const filled = Boolean(avatarSlots[action]);
+    const previewEntry = filled ? avatarPreviewActions?.find((a) => a.name === action) : null;
+    if (previewEntry?.frames?.[0]) {
+      drawRgbaToCanvas(thumb, previewEntry.frames[0].rgba, avatarPreviewWidth, avatarPreviewHeight);
+    } else if (filled) {
+      drawRgbaToCanvas(thumb, avatarSlots[action].rgba, avatarSlots[action].width, avatarSlots[action].height);
+    }
+
+    const nameEl = document.createElement("span");
+    nameEl.className = "avatar-slot-name";
+    nameEl.textContent = t(`avatar.action.${action}`);
+
+    const metaEl = document.createElement("span");
+    metaEl.className = "avatar-slot-meta";
+    metaEl.textContent = filled
+      ? t("avatar.slotFilled")
+      : action === "idle"
+        ? t("avatar.slotEmptyIdle")
+        : t("avatar.slotFallback");
+
+    card.append(thumb, nameEl, metaEl);
+
+    if (filled) {
+      const clearBtn = document.createElement("button");
+      clearBtn.type = "button";
+      clearBtn.className = "avatar-slot-clear";
+      clearBtn.textContent = t("avatar.slotClear");
+      clearBtn.addEventListener("click", (e) => {
+        e.stopPropagation();
+        if (avatarRunning) return;
+        avatarSlots[action] = null;
+        if (!SHEET_ACTIONS.some((a) => avatarSlots[a])) avatarSheetMaxSide = 0;
+        rebuildMultiAvatar();
+      });
+      card.append(clearBtn);
+    }
+
+    const openPicker = () => {
+      if (avatarRunning) return;
+      avatarPendingSlotAction = action;
+      const input = $("avatar-slot-file");
+      if (input) {
+        input.value = "";
+        input.click?.();
+      }
+    };
+    card.addEventListener("click", openPicker);
+    card.addEventListener("keydown", (e) => {
+      if (e.key === "Enter" || e.key === " ") {
+        e.preventDefault();
+        openPicker();
+      }
+    });
+    for (const type of ["dragenter", "dragover"]) {
+      card.addEventListener(type, (e) => {
+        e.preventDefault();
+        card.classList?.add("dragover");
+      });
+    }
+    for (const type of ["dragleave", "drop"]) {
+      card.addEventListener(type, (e) => {
+        e.preventDefault();
+        card.classList?.remove("dragover");
+      });
+    }
+    card.addEventListener("drop", (e) => {
+      const file = e.dataTransfer?.files?.[0];
+      if (file) void loadSingleSlotFile(action, file);
+    });
+
+    cards.push(card);
+  }
+  grid.replaceChildren(...cards);
+};
+const renderAvatarDynamicStrings = () => {
+  const subj = $("avatar-ai-subject");
+  if (subj) subj.setAttribute("placeholder", t("avatar.aiSubjectPlaceholder"));
+  const hint = $("avatar-drop-hint");
+  if (hint) {
+    const key = avatarDiySubMode === "multi" ? "avatar.dropHintMulti" : "avatar.dropHint";
+    hint.dataset.i18n = key;
+    hint.textContent = t(key);
+  }
+  const mspixSummary = $("avatar-mspix-summary");
+  if (mspixSummary && avatarImportedMspix) {
+    const { filename, decoded } = avatarImportedMspix;
+    mspixSummary.textContent = t("avatar.mspixLoaded", {
+      file: filename,
+      format: decoded.format,
+      width: decoded.width,
+      height: decoded.height,
+      actions: decoded.actions.length,
+      kb: (decoded.byteLength / 1024).toFixed(1),
+    });
+  }
+  const aiStatus = $("avatar-ai-status");
+  if (aiStatus) {
+    aiStatus.textContent = avatarAiStatusMsg ? t(avatarAiStatusMsg) : "";
+  }
+  renderAvatarPackInfo();
+  renderActionSlots();
+};
 const renderAvatarUi = () => {
   const isPet = avatarMode === "pet";
+  const isMulti = avatarDiySubMode === "multi";
+  const hasImported = Boolean(!isPet && avatarImportedMspix);
   const tabPet = $("avatar-tab-pet");
   const tabUpload = $("avatar-tab-upload");
   if (tabPet) {
@@ -1620,12 +1770,32 @@ const renderAvatarUi = () => {
   }
   if ($("avatar-pet-panel")) $("avatar-pet-panel").hidden = !isPet;
   if ($("avatar-upload-panel")) $("avatar-upload-panel").hidden = isPet;
-  if ($("avatar-preview-actions")) $("avatar-preview-actions").hidden = !isPet;
-  if ($("avatar-upload-preview-note")) $("avatar-upload-preview-note").hidden = isPet;
+
+  const btnMulti = $("avatar-diy-multi");
+  const btnSingle = $("avatar-diy-single");
+  if (btnMulti) {
+    btnMulti.setAttribute("aria-pressed", String(!hasImported && isMulti));
+    btnMulti.classList?.toggle("secondary", hasImported || !isMulti);
+  }
+  if (btnSingle) {
+    btnSingle.setAttribute("aria-pressed", String(!hasImported && !isMulti));
+    btnSingle.classList?.toggle("secondary", hasImported || isMulti);
+  }
+  if ($("avatar-mspix-banner")) $("avatar-mspix-banner").hidden = !hasImported;
+  if ($("avatar-diy-workspace")) $("avatar-diy-workspace").hidden = hasImported;
+  if ($("avatar-ai-box")) $("avatar-ai-box").hidden = !isMulti;
+  if ($("avatar-slots-wrap")) $("avatar-slots-wrap").hidden = !isMulti;
+  if ($("avatar-multi-profile-wrap")) $("avatar-multi-profile-wrap").hidden = !isMulti;
+  if ($("avatar-single-profile-wrap")) $("avatar-single-profile-wrap").hidden = isMulti;
+  if ($("avatar-fit-wrap")) $("avatar-fit-wrap").hidden = isMulti;
+
+  const showActionsBar = avatarPackFormat === "MSPIX02";
+  if ($("avatar-preview-actions")) $("avatar-preview-actions").hidden = !showActionsBar;
+  if ($("avatar-upload-preview-note")) $("avatar-upload-preview-note").hidden = avatarPackFormat !== "MSPIX01";
   for (const btn of document.querySelectorAll("[data-avatar-action]")) {
     btn.setAttribute("aria-pressed", String(btn.dataset.avatarAction === avatarAction));
   }
-  renderAvatarPackInfo();
+  renderAvatarDynamicStrings();
   renderSettings();
 };
 const rebuildPetAvatar = () => {
@@ -1639,24 +1809,27 @@ const rebuildPetAvatar = () => {
     avatarPack = pack;
     avatarPackFormat = "MSPIX02";
     avatarPackFilename = `muse-pet-${pet}-${palette}.mspix`;
-    avatarPetActions = actions;
-    avatarPetFrameIdx = 0;
-    if (avatarMode === "pet") scheduleNextPetFrame();
+    avatarPreviewActions = actions;
+    avatarPreviewWidth = 48;
+    avatarPreviewHeight = 48;
+    avatarFrameIdx = 0;
+    if (avatarMode === "pet") scheduleNextAvatarFrame();
     if (statusEl?.className === "status error") showStatus(statusEl, "");
   } catch (e) {
     avatarPack = null;
     avatarPackFormat = "";
-    avatarPetActions = null;
+    avatarPreviewActions = null;
     if (statusEl) showStatus(statusEl, message("avatar.error.pack", { detail: e?.message ?? String(e) }), "error");
   }
   renderAvatarUi();
 };
-const rebuildUploadAvatar = () => {
+const rebuildSingleAvatar = () => {
   const statusEl = $("avatar-status");
-  if (!avatarUploadedImage) {
+  if (!avatarSingleSource) {
     avatarPack = null;
     avatarPackFormat = "";
-    avatarUploadRgba = null;
+    avatarPreviewActions = null;
+    stopAvatarAnimation();
     drawRgbaToPreview(null, 1, 1);
     if (avatarMode === "upload" && statusEl) showStatus(statusEl, message("avatar.uploadEmpty"));
     renderAvatarUi();
@@ -1667,22 +1840,19 @@ const rebuildUploadAvatar = () => {
     const maxColors = Number($("avatar-colors")?.value || 48);
     const fit = $("avatar-fit")?.value || "contain";
     const removeWhite = Boolean($("avatar-remove-white")?.checked);
+    const removeEnclosedHoles = Boolean($("avatar-remove-holes")?.checked);
     const dither = Boolean($("avatar-dither")?.checked);
 
-    const work = document.createElement("canvas");
-    work.width = edge;
-    work.height = edge;
-    const wCtx = work.getContext("2d");
-    wCtx.clearRect(0, 0, edge, edge);
-    wCtx.imageSmoothingEnabled = true;
-    wCtx.imageSmoothingQuality = "high";
-    const { source, width: sw, height: sh } = avatarUploadedImage;
-    const scale = fit === "cover" ? Math.max(edge / sw, edge / sh) : Math.min(edge / sw, edge / sh);
-    const dw = sw * scale;
-    const dh = sh * scale;
-    wCtx.drawImage(source, (edge - dw) / 2, (edge - dh) / 2, dw, dh);
-    const rgba = wCtx.getImageData(0, 0, edge, edge).data;
-    const prepared = removeWhite ? removeWhiteBackground(rgba, edge, edge) : rgba;
+    const prepared = prepareFrameRgba({
+      rgba: avatarSingleSource.rgba,
+      width: avatarSingleSource.width,
+      height: avatarSingleSource.height,
+      targetEdge: edge,
+      fit,
+      padRatio: 0,
+      removeWhite,
+      removeEnclosedHoles,
+    });
     const pack = encodeMspix01({
       width: edge,
       height: edge,
@@ -1692,58 +1862,213 @@ const rebuildUploadAvatar = () => {
       removeWhite: false,
     });
     const quantized = quantizeFrame(prepared, edge, edge, { maxColors, dither });
-    avatarUploadRgba = {
-      width: edge,
-      height: edge,
-      rgba: quantizedToRgba(quantized.palette, quantized.indices, quantized.alpha, edge, edge),
-    };
+    const previewRgba = quantizedToRgba(quantized.palette, quantized.indices, quantized.alpha, edge, edge);
     avatarPack = pack;
     avatarPackFormat = "MSPIX01";
     avatarPackFilename = `muse-diy-${edge}.mspix`;
-    if (avatarMode === "upload") {
-      drawRgbaToPreview(avatarUploadRgba.rgba, avatarUploadRgba.width, avatarUploadRgba.height);
-    }
+    avatarPreviewActions = [{ name: "idle", frames: [{ durationMs: 1000, rgba: previewRgba }] }];
+    avatarPreviewWidth = edge;
+    avatarPreviewHeight = edge;
+    avatarFrameIdx = 0;
+    if (avatarMode === "upload") scheduleNextAvatarFrame();
     if (statusEl) showStatus(statusEl, "");
   } catch (e) {
     avatarPack = null;
     avatarPackFormat = "";
-    avatarUploadRgba = null;
+    avatarPreviewActions = null;
+    stopAvatarAnimation();
     drawRgbaToPreview(null, 1, 1);
     if (statusEl) showStatus(statusEl, message("avatar.error.pack", { detail: e?.message ?? String(e) }), "error");
   }
   renderAvatarUi();
 };
+const rebuildMultiAvatar = (okMsgKey = null) => {
+  const statusEl = $("avatar-status");
+  const hasAny = SHEET_ACTIONS.some((a) => avatarSlots[a]);
+  if (!hasAny) {
+    avatarPack = null;
+    avatarPackFormat = "";
+    avatarPreviewActions = null;
+    stopAvatarAnimation();
+    drawRgbaToPreview(null, 1, 1);
+    if (avatarMode === "upload" && statusEl) showStatus(statusEl, message("avatar.multiEmpty"));
+    renderAvatarUi();
+    return;
+  }
+  if (!avatarSlots.idle) {
+    avatarPack = null;
+    avatarPackFormat = "";
+    avatarPreviewActions = null;
+    stopAvatarAnimation();
+    drawRgbaToPreview(null, 1, 1);
+    if (avatarMode === "upload" && statusEl) showStatus(statusEl, message("avatar.needIdle"), "error");
+    renderAvatarUi();
+    return;
+  }
+  try {
+    const edge = Number($("avatar-multi-profile")?.value || 64);
+    const maxColors = Number($("avatar-colors")?.value || 48);
+    const removeWhite = Boolean($("avatar-remove-white")?.checked);
+    const removeEnclosedHoles = Boolean($("avatar-remove-holes")?.checked);
+    const dither = Boolean($("avatar-dither")?.checked);
+
+    const { pack, decoded } = compileActionSlots({
+      slots: avatarSlots,
+      edge,
+      maxColors,
+      dither,
+      removeWhite,
+      removeEnclosedHoles,
+      uniformMaxSide: avatarSheetMaxSide,
+    });
+    avatarPack = pack;
+    avatarPackFormat = "MSPIX02";
+    avatarPackFilename = `muse-diy-6actions-${edge}.mspix`;
+    avatarPreviewActions = decoded.actions;
+    avatarPreviewWidth = decoded.width;
+    avatarPreviewHeight = decoded.height;
+    avatarFrameIdx = 0;
+    if (avatarMode === "upload") scheduleNextAvatarFrame();
+    if (statusEl) {
+      if (okMsgKey) showStatus(statusEl, message(okMsgKey), "ok");
+      else showStatus(statusEl, "");
+    }
+  } catch (e) {
+    avatarPack = null;
+    avatarPackFormat = "";
+    avatarPreviewActions = null;
+    stopAvatarAnimation();
+    drawRgbaToPreview(null, 1, 1);
+    if (statusEl) showStatus(statusEl, message("avatar.error.pack", { detail: e?.message ?? String(e) }), "error");
+  }
+  renderAvatarUi();
+};
+const rebuildActiveDiyAvatar = () => {
+  if (avatarImportedMspix) {
+    const { pack, decoded, filename } = avatarImportedMspix;
+    avatarPack = pack;
+    avatarPackFormat = decoded.format;
+    avatarPackFilename = filename;
+    avatarPreviewActions = decoded.actions;
+    avatarPreviewWidth = decoded.width;
+    avatarPreviewHeight = decoded.height;
+    avatarFrameIdx = 0;
+    scheduleNextAvatarFrame();
+    renderAvatarUi();
+    return;
+  }
+  if (avatarDiySubMode === "multi") rebuildMultiAvatar();
+  else rebuildSingleAvatar();
+};
+const decodeImageFileToRgba = async (file) => {
+  let source;
+  let width;
+  let height;
+  if (typeof createImageBitmap === "function") {
+    const bitmap = await createImageBitmap(file);
+    source = bitmap;
+    width = bitmap.width;
+    height = bitmap.height;
+  } else {
+    const objectUrl = URL.createObjectURL(file);
+    try {
+      const img = new Image();
+      await new Promise((resolve, reject) => {
+        img.onload = resolve;
+        img.onerror = reject;
+        img.src = objectUrl;
+      });
+      source = img;
+      width = img.naturalWidth || img.width;
+      height = img.naturalHeight || img.height;
+    } finally {
+      URL.revokeObjectURL(objectUrl);
+    }
+  }
+  try {
+    const maxEdge = 2048;
+    const scale = Math.max(width, height) > maxEdge ? maxEdge / Math.max(width, height) : 1;
+    const w = Math.max(1, Math.round(width * scale));
+    const h = Math.max(1, Math.round(height * scale));
+    const canvas = document.createElement("canvas");
+    canvas.width = w;
+    canvas.height = h;
+    const ctx = canvas.getContext("2d");
+    ctx.clearRect(0, 0, w, h);
+    ctx.drawImage(source, 0, 0, w, h);
+    const rgba = new Uint8ClampedArray(ctx.getImageData(0, 0, w, h).data);
+    return { rgba, width: w, height: h };
+  } finally {
+    source?.close?.();
+  }
+};
+const loadMspixFile = async (file) => {
+  const statusEl = $("avatar-status");
+  try {
+    const bytes = new Uint8Array(await file.arrayBuffer());
+    const decoded = decodeMspix(bytes);
+    avatarImportedMspix = {
+      pack: bytes,
+      decoded,
+      filename: file.name || "imported.mspix",
+    };
+    avatarMode = "upload";
+    avatarAction = "idle";
+    rebuildActiveDiyAvatar();
+    if (statusEl) showStatus(statusEl, "");
+  } catch (e) {
+    if (statusEl) showStatus(statusEl, message("avatar.error.mspix", { detail: e?.message ?? String(e) }), "error");
+  }
+};
+const loadSingleSlotFile = async (action, file) => {
+  const statusEl = $("avatar-status");
+  if (!file) return;
+  try {
+    const decoded = await decodeImageFileToRgba(file);
+    avatarImportedMspix = null;
+    avatarMode = "upload";
+    avatarDiySubMode = "multi";
+    avatarSlots[action] = decoded;
+    avatarSheetMaxSide = 0;
+    avatarAction = action;
+    rebuildMultiAvatar();
+  } catch {
+    if (statusEl) showStatus(statusEl, message("avatar.error.image"), "error");
+  }
+};
 const loadAvatarFile = async (file) => {
   const statusEl = $("avatar-status");
   if (!file) return;
   try {
-    let source;
-    let width;
-    let height;
-    if (typeof createImageBitmap === "function") {
-      const bitmap = await createImageBitmap(file);
-      source = bitmap;
-      width = bitmap.width;
-      height = bitmap.height;
-    } else {
-      const objectUrl = URL.createObjectURL(file);
-      try {
-        const img = new Image();
-        await new Promise((resolve, reject) => {
-          img.onload = resolve;
-          img.onerror = reject;
-          img.src = objectUrl;
-        });
-        source = img;
-        width = img.naturalWidth || img.width;
-        height = img.naturalHeight || img.height;
-      } finally {
-        URL.revokeObjectURL(objectUrl);
+    if (file.name?.toLowerCase().endsWith(".mspix")) {
+      await loadMspixFile(file);
+      return;
+    }
+    if (typeof file.slice === "function") {
+      const head = new Uint8Array(await file.slice(0, 8).arrayBuffer());
+      if (isMspixBytes(head)) {
+        await loadMspixFile(file);
+        return;
       }
     }
-    avatarUploadedImage?.source?.close?.();
-    avatarUploadedImage = { source, width, height };
-    rebuildUploadAvatar();
+    const decoded = await decodeImageFileToRgba(file);
+    avatarImportedMspix = null;
+    if (avatarDiySubMode === "multi") {
+      try {
+        const sliced = sliceSpriteSheet3x2(decoded.rgba, decoded.width, decoded.height);
+        for (const cell of sliced.cells) {
+          avatarSlots[cell.action] = { rgba: cell.rgba, width: cell.width, height: cell.height };
+        }
+        avatarSheetMaxSide = sliced.maxSide;
+        avatarAction = "idle";
+        rebuildMultiAvatar("avatar.sheetSliced");
+      } catch {
+        if (statusEl) showStatus(statusEl, message("avatar.error.sheet"), "error");
+      }
+    } else {
+      avatarSingleSource = decoded;
+      rebuildSingleAvatar();
+    }
   } catch {
     if (statusEl) showStatus(statusEl, message("avatar.error.image"), "error");
   }
@@ -1753,14 +2078,25 @@ const switchAvatarMode = (nextMode) => {
   if (avatarMode === "pet") {
     rebuildPetAvatar();
   } else {
-    stopAvatarAnimation();
-    if (avatarUploadRgba) {
-      drawRgbaToPreview(avatarUploadRgba.rgba, avatarUploadRgba.width, avatarUploadRgba.height);
-      renderAvatarUi();
-    } else {
-      rebuildUploadAvatar();
-    }
+    rebuildActiveDiyAvatar();
   }
+};
+const switchAvatarDiySubMode = (nextSub) => {
+  avatarImportedMspix = null;
+  avatarDiySubMode = nextSub;
+  rebuildActiveDiyAvatar();
+};
+const copyAiPrompt = async (text) => {
+  if (navigator.clipboard?.writeText) {
+    try {
+      await navigator.clipboard.writeText(text);
+      return true;
+    } catch {}
+  }
+  const ta = $("avatar-ai-prompt");
+  ta?.focus?.();
+  ta?.select?.();
+  return false;
 };
 const runAvatarTask = async (fn, startMsg) => {
   const portBlocked = () =>
@@ -1809,17 +2145,83 @@ const runAvatarTask = async (fn, startMsg) => {
 
 $("avatar-tab-pet")?.addEventListener("click", () => switchAvatarMode("pet"));
 $("avatar-tab-upload")?.addEventListener("click", () => switchAvatarMode("upload"));
+$("avatar-diy-multi")?.addEventListener("click", () => switchAvatarDiySubMode("multi"));
+$("avatar-diy-single")?.addEventListener("click", () => switchAvatarDiySubMode("single"));
+$("avatar-import-btn")?.addEventListener("click", () => {
+  const input = $("avatar-mspix-file");
+  if (input) {
+    input.value = "";
+    input.click?.();
+  }
+});
+$("avatar-mspix-file")?.addEventListener("change", (e) => {
+  const file = e.target?.files?.[0];
+  if (file) void loadMspixFile(file);
+});
+$("avatar-mspix-clear")?.addEventListener("click", () => {
+  avatarImportedMspix = null;
+  rebuildActiveDiyAvatar();
+});
+$("avatar-slot-file")?.addEventListener("change", (e) => {
+  const file = e.target?.files?.[0];
+  if (file) void loadSingleSlotFile(avatarPendingSlotAction, file);
+});
+if ($("avatar-ai-prompt")) {
+  $("avatar-ai-prompt").value = buildAvatarPrompt({
+    subject: $("avatar-ai-subject")?.value || "",
+    style: $("avatar-ai-style")?.value || "sticker",
+  });
+}
+$("avatar-ai-subject")?.addEventListener("input", (e) => {
+  const ta = $("avatar-ai-prompt");
+  if (ta) ta.value = syncSubjectInPrompt(ta.value, e.target?.value || "");
+});
+$("avatar-ai-style")?.addEventListener("change", (e) => {
+  const ta = $("avatar-ai-prompt");
+  if (ta) ta.value = syncStyleInPrompt(ta.value, e.target?.value || "sticker");
+});
+$("avatar-ai-reset")?.addEventListener("click", () => {
+  const ta = $("avatar-ai-prompt");
+  if (ta) {
+    ta.value = buildAvatarPrompt({
+      subject: $("avatar-ai-subject")?.value || "",
+      style: $("avatar-ai-style")?.value || "sticker",
+    });
+  }
+  avatarAiStatusMsg = null;
+  renderAvatarDynamicStrings();
+});
+$("avatar-ai-gemini")?.addEventListener("click", async () => {
+  const text = $("avatar-ai-prompt")?.value || buildAvatarPrompt();
+  const ok = await copyAiPrompt(text);
+  window.open?.(GEMINI_URL, "_blank", "noopener,noreferrer");
+  avatarAiStatusMsg = ok ? "avatar.aiCopiedGemini" : "avatar.aiCopyFallback";
+  renderAvatarDynamicStrings();
+});
+$("avatar-ai-chatgpt")?.addEventListener("click", async () => {
+  const text = $("avatar-ai-prompt")?.value || buildAvatarPrompt();
+  await copyAiPrompt(text);
+  window.open?.(buildChatGptUrl(text), "_blank", "noopener,noreferrer");
+  avatarAiStatusMsg = "avatar.aiCopiedChatgpt";
+  renderAvatarDynamicStrings();
+});
+$("avatar-ai-copy")?.addEventListener("click", async () => {
+  const text = $("avatar-ai-prompt")?.value || buildAvatarPrompt();
+  const ok = await copyAiPrompt(text);
+  avatarAiStatusMsg = ok ? "avatar.aiCopied" : "avatar.aiCopyFallback";
+  renderAvatarDynamicStrings();
+});
 for (const id of ["avatar-pet", "avatar-hat", "avatar-wear", "avatar-palette"]) {
   $(id)?.addEventListener("change", rebuildPetAvatar);
 }
-for (const id of ["avatar-profile", "avatar-colors", "avatar-fit", "avatar-remove-white", "avatar-dither"]) {
-  $(id)?.addEventListener("change", rebuildUploadAvatar);
+for (const id of ["avatar-profile", "avatar-multi-profile", "avatar-colors", "avatar-fit", "avatar-remove-white", "avatar-remove-holes", "avatar-dither"]) {
+  $(id)?.addEventListener("change", rebuildActiveDiyAvatar);
 }
 for (const btn of document.querySelectorAll("[data-avatar-action]")) {
   btn.addEventListener("click", () => {
     avatarAction = btn.dataset.avatarAction || "idle";
-    avatarPetFrameIdx = 0;
-    scheduleNextPetFrame();
+    avatarFrameIdx = 0;
+    scheduleNextAvatarFrame();
     renderAvatarUi();
   });
 }
@@ -1897,7 +2299,7 @@ $("avatar-download")?.addEventListener("click", () => {
 if ($("step-avatar")) {
   rebuildPetAvatar();
 }
-redraws.push(renderAvatarPackInfo);
+redraws.push(renderAvatarDynamicStrings);
 
 // ---- Step 6: Hong Kong Real-Time Transit (KMB / Citybus / MTR) ----
 let transitCfg = defaultTransitConfig();

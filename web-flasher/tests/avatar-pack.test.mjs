@@ -23,6 +23,7 @@ import {
   MAX_PACK_BYTES,
   bindPack,
   crc32,
+  decodeMspix,
   encodeMspix01,
   encodeMspix02,
   quantizeFrame,
@@ -335,4 +336,84 @@ test("rejects blank images, oversized packs, and invalid bind keys", () => {
   assert.throws(() => bindPack(valid, "not-hex"), /invalid_source_key/);
   assert.throws(() => bindPack(valid, "ab".repeat(31)), /invalid_source_key/);
   assert.throws(() => bindPack(new Uint8Array(32), "ab".repeat(32)), /invalid_pack_size/);
+});
+
+test("decodeMspix round-trips MSPIX01 and MSPIX02 and rejects corrupted packs", () => {
+  // Round-trip MSPIX01 with transparent + opaque pixels.
+  const ring = makeRingOnWhite(32, 32);
+  const pack1 = encodeMspix01({
+    width: 32,
+    height: 32,
+    rgba: ring,
+    maxColors: 16,
+    removeWhite: true,
+    sourceKey: "12".repeat(32),
+  });
+  const dec1 = decodeMspix(pack1);
+  assert.equal(dec1.format, "MSPIX01");
+  assert.equal(dec1.width, 32);
+  assert.equal(dec1.height, 32);
+  assert.equal(dec1.byteLength, pack1.length);
+  assert.equal(dec1.sourceKeyHex, "12".repeat(32));
+  assert.equal(dec1.actions.length, 1);
+  assert.equal(dec1.actions[0].name, "idle");
+  assert.equal(dec1.actions[0].frames.length, 1);
+  assert.equal(dec1.actions[0].frames[0].rgba.length, 32 * 32 * 4);
+  // Corner must remain transparent and ring pixel opaque reddish.
+  assert.equal(dec1.actions[0].frames[0].rgba[3], 0);
+  const ringIdx = (16 * 32 + 7) * 4;
+  assert.equal(dec1.actions[0].frames[0].rgba[ringIdx + 3], 255);
+  assert.ok(dec1.actions[0].frames[0].rgba[ringIdx] > 200);
+
+  // Round-trip MSPIX02 multi-action pack.
+  const red = makeSolidRgba(24, 24, 240, 32, 32, 255);
+  const green = makeSolidRgba(24, 24, 32, 220, 64, 255);
+  const blue = makeSolidRgba(24, 24, 32, 96, 240, 255);
+  const pack2 = encodeMspix02({
+    width: 24,
+    height: 24,
+    maxColors: 16,
+    actions: [
+      { actionId: ACTION_IDS.idle, loop: true, frames: [{ rgba: red, durationMs: 300 }, { rgba: blue, durationMs: 250 }] },
+      { actionId: ACTION_IDS.happy, loop: false, frames: [{ rgba: green, durationMs: 400 }] },
+    ],
+  });
+  const dec2 = decodeMspix(pack2);
+  assert.equal(dec2.format, "MSPIX02");
+  assert.equal(dec2.width, 24);
+  assert.equal(dec2.height, 24);
+  assert.deepEqual(dec2.actions.map((a) => a.name), ["idle", "happy"]);
+  assert.equal(dec2.actions[0].loop, true);
+  assert.equal(dec2.actions[0].frames.length, 2);
+  assert.equal(dec2.actions[0].frames[0].durationMs, 300);
+  assert.equal(dec2.actions[0].frames[1].durationMs, 250);
+  assert.equal(dec2.actions[1].loop, false);
+  assert.ok(dec2.actions[1].frames[0].rgba[1] > 200);
+
+  // Corruption checks.
+  assert.throws(() => decodeMspix(new Uint8Array(10)), /invalid_pack_size/);
+  const badMagic = new Uint8Array(pack1);
+  badMagic[0] = 0x58;
+  assert.throws(() => decodeMspix(badMagic), /invalid_pack_header/);
+
+  const badHeaderCrc = new Uint8Array(pack1);
+  badHeaderCrc[60] ^= 0x01;
+  assert.throws(() => decodeMspix(badHeaderCrc), /invalid_pack_crc/);
+
+  const badPayloadCrc = new Uint8Array(pack1);
+  badPayloadCrc[badPayloadCrc.length - 1] ^= 0xff;
+  assert.throws(() => decodeMspix(badPayloadCrc), /invalid_pack_crc/);
+
+  const badFrameCrc = new Uint8Array(pack2);
+  // Flip a byte inside first frame payload and recompute payload_crc so frame_crc fails specifically.
+  badFrameCrc[badFrameCrc.length - 1] ^= 0x01;
+  const v = new DataView(badFrameCrc.buffer);
+  v.setUint32(56, crc32(badFrameCrc.subarray(64)), true);
+  v.setUint32(60, crc32(badFrameCrc.subarray(0, 60)), true);
+  assert.throws(() => decodeMspix(badFrameCrc), /invalid_frame_crc/);
+
+  // Trailing garbage byte must be rejected.
+  const trailing = new Uint8Array(pack1.length + 1);
+  trailing.set(pack1);
+  assert.throws(() => decodeMspix(trailing), /invalid_pack_size/);
 });
