@@ -277,6 +277,13 @@ class MuseLangHkTest(unittest.TestCase):
 
         self.assertEqual(self.test_phrase, "你好，我係你嘅廣東話 Muse 助理！")
 
+        hk_voice_c = (HK_VOICE / "hk_voice.c").read_text(encoding="utf-8")
+        for lit in re.findall(r'"((?:[^"\\\n]|\\.)*)"', hk_voice_c):
+            missing = verifier.check_text_glyphs(lit, self.codepoints)
+            self.assertEqual(missing, [], f"hk_voice.c missing glyph in {lit!r}: {missing}")
+            for term in self.forbidden:
+                self.assertNotIn(term, lit, f"hk_voice.c forbidden term {term!r} in {lit!r}")
+
         settings_c = (MUSE / "muse_settings_ui.c").read_text(encoding="utf-8")
         self.assertIn("CONFIG_MUSE_UI_LANG_PT_BR || CONFIG_MUSE_UI_LANG_BILINGUAL_HK", settings_c)
         self.assertIn("const lv_font_t *sym = muse_lang_montserrat(", settings_c)

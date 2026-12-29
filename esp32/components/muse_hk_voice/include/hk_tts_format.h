@@ -21,6 +21,8 @@
 #include <stddef.h>
 #include <stdint.h>
 
+#include "hk_voice_config.h"
+
 #ifdef __cplusplus
 extern "C" {
 #endif
@@ -44,6 +46,12 @@ size_t hk_tts_next_sentence(const char *text, size_t offset, size_t max_bytes,
  * footer) across arbitrary read boundaries. Updates `*skip_remaining` and
  * returns the number of bytes to skip from the start of `buf`. */
 size_t hk_tts_strip_id3v2(const uint8_t *buf, size_t len, size_t *skip_remaining);
+
+/* Resolves the effective model / voice for `mode`, falling back to that
+ * engine's default when NVS still holds a model or preset voice left over
+ * from another TTS engine (while preserving valid custom IDs). */
+const char *hk_tts_resolve_model(hk_tts_mode_t mode, const char *model);
+const char *hk_tts_resolve_voice(hk_tts_mode_t mode, const char *voice);
 
 /* Builds Google Gemini standard TTS generateContent JSON body with
  * responseModalities:["AUDIO"], prebuiltVoiceConfig.voiceName, and natural
@@ -117,15 +125,18 @@ char *hk_tts_build_relay_body_ex(const char *text, const char *model, const char
 char *hk_tts_build_relay_body(const char *text, const char *model, const char *voice);
 
 /* Builds MiniMax Global t2a_v2 streaming JSON body with language_boost
- * "Chinese,Yue", hex MP3 output (32 kHz / 64 kbps mono), speed_pct / 100.0,
- * pitch clamped to [-12, 12], and tone mapped to MiniMax emotion.
- * Free the returned buffer with cJSON_free(). */
+ * "Chinese,Yue", text_normalization_mode "basic", built-in Hong Kong
+ * Cantonese/English pronunciation_dict rules, hex MP3 output
+ * (32 kHz / 64 kbps mono), speed_pct / 100.0, pitch clamped to [-12, 12],
+ * legacy full-width host voice_id normalization, and tone mapped to MiniMax
+ * emotion. Free the returned buffer with cJSON_free(). */
 char *hk_tts_build_minimax_body_ex(const char *text, const char *model,
                                    const char *voice_id, uint8_t speed_pct,
                                    int8_t pitch_pct, const char *tone);
 
 /* Zero-heap, split-read-safe streaming SSE hex-to-MP3 decoder for MiniMax
- * t2a_v2 responses (works for both SSE data: {...} lines and plain JSON). */
+ * t2a_v2 responses (works for both SSE data: {...} lines and plain JSON).
+ * Also captures non-zero base_resp.status_code and status_msg for logging. */
 typedef struct {
     uint8_t state;
     uint8_t match_pos;
@@ -135,6 +146,14 @@ typedef struct {
     uint8_t err_match_pos;
     uint8_t err_state;
     bool api_error;
+    bool code_neg;
+    int32_t code_acc;
+    int32_t status_code;
+    uint8_t msg_state;
+    uint8_t msg_match_pos;
+    uint8_t msg_len;
+    bool msg_escaped;
+    char status_msg[64];
 } hk_minimax_sse_t;
 
 void hk_tts_minimax_sse_init(hk_minimax_sse_t *st);

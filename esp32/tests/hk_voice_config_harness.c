@@ -447,9 +447,13 @@ static void test_minimax_and_long_key(void)
 
     assert(hk_console_command("voice.tts_key", long_key, &res) && strcmp(res, "ok") == 0);
     assert(hk_console_command("voice.stt_key", long_key, &res) && strcmp(res, "ok") == 0);
+    assert(hk_console_command("voice.tts_voice", "Cantonese_ProfessionalHost（F）", &res) && strcmp(res, "ok") == 0);
+    assert(hk_console_command("voice.tts_tone", "excited", &res) && strcmp(res, "ok") == 0);
     hk_voice_config_get_summary(&sum);
     assert(sum.tts_ready == true);
     assert(sum.stt_key_set == true);
+    assert(strcmp(sum.tts_voice, HK_MINIMAX_VOICE_HOST_F) == 0);
+    assert(strcmp(sum.tts_tone, "excited") == 0);
 
     /* Oversize key (HK_KEY_MAX + 1) is rejected cleanly. */
     char too_long_key[HK_KEY_MAX + 2];

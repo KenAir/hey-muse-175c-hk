@@ -170,7 +170,7 @@ static bool cfg_ready_for_tts(const hk_voice_cfg_t *cfg)
         if (cfg->tts_key[0] == '\0') {
             return false;
         }
-        const char *model = cfg->tts_model[0] ? cfg->tts_model : HK_GEMINI_TTS_DEFAULT_MODEL;
+        const char *model = hk_tts_resolve_model(HK_TTS_GEMINI, cfg->tts_model);
         char url_tmp[HK_TTS_URL_MAX];
         return hk_stt_build_gemini_url(model, url_tmp, sizeof(url_tmp));
     }
@@ -259,7 +259,7 @@ static bool perform_tts_http(uint32_t my_gen, const hk_voice_cfg_t *cfg,
 
     if (cfg->tts_mode == HK_TTS_GEMINI) {
         provider_name = "gemini";
-        const char *model = cfg->tts_model[0] ? cfg->tts_model : HK_GEMINI_TTS_DEFAULT_MODEL;
+        const char *model = hk_tts_resolve_model(HK_TTS_GEMINI, cfg->tts_model);
         if (!hk_stt_build_gemini_url(model, url, HK_TTS_URL_MAX)) {
             ESP_LOGW(TAG, "TTS invalid Gemini model");
             goto cleanup;
@@ -290,7 +290,7 @@ static bool perform_tts_http(uint32_t my_gen, const hk_voice_cfg_t *cfg,
             ESP_LOGE(TAG, "TTS SSML alloc failed (%s)", provider_name);
             goto cleanup;
         }
-        const char *voice = cfg->tts_voice[0] ? cfg->tts_voice : HK_AZURE_VOICE_FEMALE;
+        const char *voice = hk_tts_resolve_voice(HK_TTS_AZURE, cfg->tts_voice);
         body_len = hk_tts_build_azure_ssml_ex(text, voice, cfg->tts_speed, cfg->tts_pitch,
                                               ssml_buf, HK_TTS_SSML_MAX);
         if (body_len == 0) {
@@ -319,8 +319,9 @@ static bool perform_tts_http(uint32_t my_gen, const hk_voice_cfg_t *cfg,
             goto cleanup;
         }
         snprintf(url, HK_TTS_URL_MAX, "%s", cfg->tts_url);
-        const char *model = cfg->tts_model[0] ? cfg->tts_model : HK_RELAY_DEFAULT_MODEL;
-        json_body = hk_tts_build_relay_body_ex(text, model, cfg->tts_voice, cfg->tts_speed);
+        const char *model = hk_tts_resolve_model(HK_TTS_RELAY, cfg->tts_model);
+        const char *voice = hk_tts_resolve_voice(HK_TTS_RELAY, cfg->tts_voice);
+        json_body = hk_tts_build_relay_body_ex(text, model, voice, cfg->tts_speed);
         if (!json_body) {
             ESP_LOGE(TAG, "TTS body build failed (%s)", provider_name);
             goto cleanup;
@@ -532,7 +533,11 @@ static bool perform_tts_http(uint32_t my_gen, const hk_voice_cfg_t *cfg,
     }
 
     if (cfg->tts_mode == HK_TTS_MINIMAX && total_written == 0 && mm_sse.api_error) {
-        ESP_LOGW(TAG, "TTS MiniMax API returned non-zero status_code");
+        ESP_LOGW(TAG, "TTS MiniMax API error: status_code=%ld status_msg=%s (model=%s voice=%s)",
+                 (long)mm_sse.status_code,
+                 mm_sse.status_msg[0] ? mm_sse.status_msg : "(none)",
+                 hk_tts_resolve_model(HK_TTS_MINIMAX, cfg->tts_model),
+                 hk_tts_resolve_voice(HK_TTS_MINIMAX, cfg->tts_voice));
         goto cleanup;
     }
     if (cfg->tts_mode == HK_TTS_GEMINI && total_written == 0 && gm_audio.api_error) {

@@ -1316,7 +1316,12 @@ const applyVoiceStatusToForm = (status) => {
   if ($("voice-tts")) $("voice-tts").value = uiMode;
   if (status.tts === "minimax") {
     ensureSelectOption($("voice-minimax-model"), status.tts_model || MINIMAX_DEFAULT_MODEL);
-    setPresetOrCustom($("voice-minimax-voice"), $("voice-minimax-voice-custom"), status.tts_voice, MINIMAX_VOICES, MINIMAX_VOICES[0]);
+    const normVoice = status.tts_voice === "Cantonese_ProfessionalHost（F）" || status.tts_voice === "Cantonese_ProfessionalHost（F)"
+      ? "Cantonese_ProfessionalHost (F)"
+      : status.tts_voice === "Cantonese_ProfessionalHost（M）" || status.tts_voice === "Cantonese_ProfessionalHost（M)"
+        ? "Cantonese_ProfessionalHost (M)"
+        : status.tts_voice;
+    setPresetOrCustom($("voice-minimax-voice"), $("voice-minimax-voice-custom"), normVoice, MINIMAX_VOICES, MINIMAX_VOICES[0]);
   } else if (uiMode === "edge_cf") {
     ensureSelectOption($("voice-edge-voice"), status.tts_voice || EDGE_DEFAULT_VOICE);
     if ($("voice-edge-url")) $("voice-edge-url").value = status.tts_url || EDGE_DEFAULT_URL;

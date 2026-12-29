@@ -410,9 +410,7 @@ char *hk_tts_build_gemini_body_ex(const char *text, const char *voice_name,
         return NULL;
     }
     uint8_t spd = clamp_speed_pct(speed_pct);
-    const char *v = (voice_name && voice_name_valid(voice_name))
-                        ? voice_name
-                        : HK_GEMINI_TTS_DEFAULT_VOICE;
+    const char *v = hk_tts_resolve_voice(HK_TTS_GEMINI, voice_name);
     const char *tone_h = gemini_tone_hint(tone);
     const char *spd_h = gemini_speed_hint(spd);
 
@@ -999,6 +997,137 @@ static const char *minimax_emotion(const char *tone)
     return NULL;
 }
 
+static bool is_minimax_preset_voice(const char *s)
+{
+    return s && strncmp(s, "Cantonese_", 10) == 0;
+}
+
+static bool is_gemini_preset_voice(const char *s)
+{
+    if (!s || s[0] == '\0') {
+        return false;
+    }
+    static const char *const GEMINI_PRESETS[] = {
+        "Aoede", "Zephyr", "Kore", "Leda", "Puck", "Charon", "Fenrir", "Orus",
+    };
+    for (size_t i = 0; i < sizeof(GEMINI_PRESETS) / sizeof(GEMINI_PRESETS[0]); i++) {
+        if (strcmp(s, GEMINI_PRESETS[i]) == 0) {
+            return true;
+        }
+    }
+    return false;
+}
+
+static bool is_azure_neural_voice(const char *s)
+{
+    if (!s) {
+        return false;
+    }
+    if (strncmp(s, "zh-HK-", 6) == 0) {
+        return true;
+    }
+    size_t len = strlen(s);
+    return len >= 6 && strcmp(s + len - 6, "Neural") == 0;
+}
+
+static const char *minimax_normalize_voice(const char *voice_id)
+{
+    if (!voice_id || voice_id[0] == '\0') {
+        return HK_MINIMAX_VOICE_CUTE;
+    }
+    /* Migrate legacy full-width/mixed parenthesis host IDs stored in older NVS. */
+    if (strcmp(voice_id, "Cantonese_ProfessionalHost（F）") == 0 ||
+        strcmp(voice_id, "Cantonese_ProfessionalHost（F)") == 0 ||
+        strcmp(voice_id, "Cantonese_ProfessionalHost(F)") == 0) {
+        return HK_MINIMAX_VOICE_HOST_F;
+    }
+    if (strcmp(voice_id, "Cantonese_ProfessionalHost（M）") == 0 ||
+        strcmp(voice_id, "Cantonese_ProfessionalHost（M)") == 0 ||
+        strcmp(voice_id, "Cantonese_ProfessionalHost(M)") == 0) {
+        return HK_MINIMAX_VOICE_HOST_M;
+    }
+    return voice_id;
+}
+
+const char *hk_tts_resolve_model(hk_tts_mode_t mode, const char *model)
+{
+    switch (mode) {
+    case HK_TTS_MINIMAX:
+        if (model && strncmp(model, "speech-", 7) == 0) {
+            return model;
+        }
+        return HK_MINIMAX_DEFAULT_MODEL;
+    case HK_TTS_GEMINI:
+        if (model && strncmp(model, "gemini-", 7) == 0) {
+            return model;
+        }
+        return HK_GEMINI_TTS_DEFAULT_MODEL;
+    case HK_TTS_RELAY:
+        if (model && model[0] != '\0' &&
+            strncmp(model, "gemini-", 7) != 0 &&
+            strncmp(model, "speech-", 7) != 0) {
+            return model;
+        }
+        return HK_RELAY_DEFAULT_MODEL;
+    case HK_TTS_AZURE:
+    case HK_TTS_OFF:
+    default:
+        return "";
+    }
+}
+
+const char *hk_tts_resolve_voice(hk_tts_mode_t mode, const char *voice)
+{
+    switch (mode) {
+    case HK_TTS_MINIMAX: {
+        const char *v = minimax_normalize_voice(voice);
+        if (is_gemini_preset_voice(v) || is_azure_neural_voice(v)) {
+            return HK_MINIMAX_VOICE_CUTE;
+        }
+        return v;
+    }
+    case HK_TTS_GEMINI:
+        if (voice && voice_name_valid(voice) &&
+            !is_minimax_preset_voice(voice) &&
+            !is_azure_neural_voice(voice)) {
+            return voice;
+        }
+        return HK_GEMINI_TTS_DEFAULT_VOICE;
+    case HK_TTS_AZURE:
+        if (voice && voice_name_valid(voice) &&
+            !is_minimax_preset_voice(voice) &&
+            !is_gemini_preset_voice(voice)) {
+            return voice;
+        }
+        return HK_AZURE_VOICE_FEMALE;
+    case HK_TTS_RELAY:
+        if (voice && voice[0] != '\0' &&
+            !is_minimax_preset_voice(voice) &&
+            !is_gemini_preset_voice(voice)) {
+            return voice;
+        }
+        return HK_AZURE_VOICE_FEMALE_2;
+    case HK_TTS_OFF:
+    default:
+        return "";
+    }
+}
+
+static const char *const MINIMAX_HK_PRON_RULES[] = {
+    "Muse/(mjuːz)",
+    "muse/(mjuːz)",
+    "MUSE/(mjuːz)",
+    "hea/(hɛː)",
+    "Hea/(hɛː)",
+    "HEA/(hɛː)",
+    "chur/(tʃɜː)",
+    "Chur/(tʃɜː)",
+    "app/(æp)",
+    "App/(æp)",
+    "Wi-Fi/(ˈwaɪfaɪ)",
+    "WiFi/(ˈwaɪfaɪ)",
+};
+
 char *hk_tts_build_minimax_body_ex(const char *text, const char *model,
                                    const char *voice_id, uint8_t speed_pct,
                                    int8_t pitch_pct, const char *tone)
@@ -1006,8 +1135,8 @@ char *hk_tts_build_minimax_body_ex(const char *text, const char *model,
     if (!text || text[0] == '\0') {
         return NULL;
     }
-    const char *m = (model && model[0] != '\0') ? model : HK_MINIMAX_DEFAULT_MODEL;
-    const char *v = (voice_id && voice_id[0] != '\0') ? voice_id : HK_MINIMAX_VOICE_CUTE;
+    const char *m = hk_tts_resolve_model(HK_TTS_MINIMAX, model);
+    const char *v = hk_tts_resolve_voice(HK_TTS_MINIMAX, voice_id);
     uint8_t spd = clamp_speed_pct(speed_pct);
     int pit = minimax_pitch(pitch_pct);
     const char *emotion = minimax_emotion(tone);
@@ -1016,7 +1145,11 @@ char *hk_tts_build_minimax_body_ex(const char *text, const char *model,
     cJSON *stream_opts = cJSON_CreateObject();
     cJSON *voice_set = cJSON_CreateObject();
     cJSON *audio_set = cJSON_CreateObject();
-    if (!root || !stream_opts || !voice_set || !audio_set) {
+    cJSON *pron_dict = cJSON_CreateObject();
+    cJSON *pron_tone = cJSON_CreateArray();
+    if (!root || !stream_opts || !voice_set || !audio_set || !pron_dict || !pron_tone) {
+        cJSON_Delete(pron_tone);
+        cJSON_Delete(pron_dict);
         cJSON_Delete(audio_set);
         cJSON_Delete(voice_set);
         cJSON_Delete(stream_opts);
@@ -1028,6 +1161,7 @@ char *hk_tts_build_minimax_body_ex(const char *text, const char *model,
               cJSON_AddStringToObject(root, "text", text) != NULL &&
               cJSON_AddBoolToObject(root, "stream", 1) != NULL &&
               cJSON_AddStringToObject(root, "language_boost", "Chinese,Yue") != NULL &&
+              cJSON_AddStringToObject(root, "text_normalization_mode", "basic") != NULL &&
               cJSON_AddStringToObject(root, "output_format", "hex") != NULL &&
               cJSON_AddBoolToObject(stream_opts, "exclude_aggregated_audio", 1) != NULL &&
               cJSON_AddStringToObject(voice_set, "voice_id", v) != NULL &&
@@ -1041,7 +1175,33 @@ char *hk_tts_build_minimax_body_ex(const char *text, const char *model,
     if (ok && emotion) {
         ok = cJSON_AddStringToObject(voice_set, "emotion", emotion) != NULL;
     }
+    for (size_t i = 0; ok && i < sizeof(MINIMAX_HK_PRON_RULES) / sizeof(MINIMAX_HK_PRON_RULES[0]); i++) {
+        cJSON *rule = cJSON_CreateString(MINIMAX_HK_PRON_RULES[i]);
+        if (!rule || !cJSON_AddItemToArray(pron_tone, rule)) {
+            cJSON_Delete(rule);
+            ok = false;
+        }
+    }
     if (!ok) {
+        cJSON_Delete(pron_tone);
+        cJSON_Delete(pron_dict);
+        cJSON_Delete(audio_set);
+        cJSON_Delete(voice_set);
+        cJSON_Delete(stream_opts);
+        cJSON_Delete(root);
+        return NULL;
+    }
+    if (!cJSON_AddItemToObject(pron_dict, "tone", pron_tone)) {
+        cJSON_Delete(pron_tone);
+        cJSON_Delete(pron_dict);
+        cJSON_Delete(audio_set);
+        cJSON_Delete(voice_set);
+        cJSON_Delete(stream_opts);
+        cJSON_Delete(root);
+        return NULL;
+    }
+    if (!cJSON_AddItemToObject(root, "pronunciation_dict", pron_dict)) {
+        cJSON_Delete(pron_dict);
         cJSON_Delete(audio_set);
         cJSON_Delete(voice_set);
         cJSON_Delete(stream_opts);
@@ -1083,7 +1243,14 @@ enum {
     MM_E_SCAN = 0,
     MM_E_COLON = 1,
     MM_E_VALUE = 2,
-    MM_E_AFTER_ZERO = 3,
+    MM_E_DIGITS = 3,
+};
+
+enum {
+    MM_M_SCAN = 0,
+    MM_M_COLON = 1,
+    MM_M_QUOTE = 2,
+    MM_M_TEXT = 3,
 };
 
 static int hex_nibble(unsigned char c)
@@ -1120,6 +1287,8 @@ size_t hk_tts_minimax_sse_feed(hk_minimax_sse_t *st,
     static const size_t audio_key_len = sizeof(audio_key) - 1;
     static const char err_key[] = "\"status_code\"";
     static const size_t err_key_len = sizeof(err_key) - 1;
+    static const char msg_key[] = "\"status_msg\"";
+    static const size_t msg_key_len = sizeof(msg_key) - 1;
 
     size_t written = 0;
 
@@ -1191,58 +1360,134 @@ size_t hk_tts_minimax_sse_feed(hk_minimax_sse_t *st,
             break;
         }
 
-        /* Concurrently scan for non-zero "status_code": <num> outside hex payload. */
-        if (in_hex || st->api_error) {
+        if (in_hex) {
             continue;
         }
 
-        switch (st->err_state) {
-        case MM_E_SCAN:
-            if (c == (unsigned char)err_key[st->err_match_pos]) {
-                st->err_match_pos++;
-                if (st->err_match_pos == err_key_len) {
-                    st->err_state = MM_E_COLON;
-                    st->err_match_pos = 0;
+        /* Concurrently scan for non-zero "status_code": <num> outside hex payload. */
+        if (!st->api_error || st->err_state == MM_E_DIGITS) {
+            switch (st->err_state) {
+            case MM_E_SCAN:
+                if (c == (unsigned char)err_key[st->err_match_pos]) {
+                    st->err_match_pos++;
+                    if (st->err_match_pos == err_key_len) {
+                        st->err_state = MM_E_COLON;
+                        st->err_match_pos = 0;
+                    }
+                } else {
+                    st->err_match_pos = (c == '"') ? 1U : 0U;
                 }
-            } else {
-                st->err_match_pos = (c == '"') ? 1U : 0U;
-            }
-            break;
+                break;
 
-        case MM_E_COLON:
-            if (c == ':') {
-                st->err_state = MM_E_VALUE;
-            } else if (!is_ascii_space(c)) {
-                st->err_state = MM_E_SCAN;
-                st->err_match_pos = (c == '"') ? 1U : 0U;
-            }
-            break;
+            case MM_E_COLON:
+                if (c == ':') {
+                    st->err_state = MM_E_VALUE;
+                } else if (!is_ascii_space(c)) {
+                    st->err_state = MM_E_SCAN;
+                    st->err_match_pos = (c == '"') ? 1U : 0U;
+                }
+                break;
 
-        case MM_E_VALUE:
-            if (is_ascii_space(c)) {
+            case MM_E_VALUE:
+                if (is_ascii_space(c)) {
+                    break;
+                }
+                if (c == '-') {
+                    st->code_neg = true;
+                    st->code_acc = 0;
+                    st->api_error = true;
+                    st->err_state = MM_E_DIGITS;
+                } else if (c >= '0' && c <= '9') {
+                    st->code_neg = false;
+                    st->code_acc = (int32_t)(c - '0');
+                    if (st->code_acc != 0) {
+                        st->api_error = true;
+                        st->status_code = st->code_acc;
+                    }
+                    st->err_state = MM_E_DIGITS;
+                } else {
+                    st->err_state = MM_E_SCAN;
+                    st->err_match_pos = (c == '"') ? 1U : 0U;
+                }
+                break;
+
+            case MM_E_DIGITS:
+            default:
+                if (c >= '0' && c <= '9') {
+                    if (st->code_acc < 100000000) {
+                        st->code_acc = st->code_acc * 10 + (int32_t)(c - '0');
+                    }
+                    if (st->code_acc != 0) {
+                        st->api_error = true;
+                    }
+                    if (st->api_error) {
+                        st->status_code = st->code_neg ? -st->code_acc : st->code_acc;
+                    }
+                } else {
+                    if (st->api_error) {
+                        st->status_code = st->code_neg ? -st->code_acc : st->code_acc;
+                    }
+                    st->err_state = MM_E_SCAN;
+                    st->err_match_pos = (c == '"') ? 1U : 0U;
+                }
                 break;
             }
-            if (c == '-' || (c >= '1' && c <= '9')) {
-                st->api_error = true;
-                st->err_state = MM_E_SCAN;
-                st->err_match_pos = 0;
-            } else if (c == '0') {
-                st->err_state = MM_E_AFTER_ZERO;
+        }
+
+        /* Concurrently scan for "status_msg": "..." outside hex payload. */
+        switch (st->msg_state) {
+        case MM_M_SCAN:
+            if (c == (unsigned char)msg_key[st->msg_match_pos]) {
+                st->msg_match_pos++;
+                if (st->msg_match_pos == msg_key_len) {
+                    st->msg_state = MM_M_COLON;
+                    st->msg_match_pos = 0;
+                }
             } else {
-                st->err_state = MM_E_SCAN;
-                st->err_match_pos = (c == '"') ? 1U : 0U;
+                st->msg_match_pos = (c == '"') ? 1U : 0U;
             }
             break;
 
-        case MM_E_AFTER_ZERO:
+        case MM_M_COLON:
+            if (c == ':') {
+                st->msg_state = MM_M_QUOTE;
+            } else if (!is_ascii_space(c)) {
+                st->msg_state = MM_M_SCAN;
+                st->msg_match_pos = (c == '"') ? 1U : 0U;
+            }
+            break;
+
+        case MM_M_QUOTE:
+            if (c == '"') {
+                st->msg_state = MM_M_TEXT;
+                st->msg_escaped = false;
+                st->msg_len = 0;
+                st->status_msg[0] = '\0';
+            } else if (!is_ascii_space(c)) {
+                st->msg_state = MM_M_SCAN;
+                st->msg_match_pos = (c == '"') ? 1U : 0U;
+            }
+            break;
+
+        case MM_M_TEXT:
         default:
-            if (c >= '1' && c <= '9') {
-                st->api_error = true;
-                st->err_state = MM_E_SCAN;
-                st->err_match_pos = 0;
-            } else if (c != '0') {
-                st->err_state = MM_E_SCAN;
-                st->err_match_pos = (c == '"') ? 1U : 0U;
+            if (st->msg_escaped) {
+                st->msg_escaped = false;
+                unsigned char out_c = (c < 0x20U || c == 0x7FU) ? ' ' : c;
+                if (st->msg_len + 1U < sizeof(st->status_msg)) {
+                    st->status_msg[st->msg_len++] = (char)out_c;
+                    st->status_msg[st->msg_len] = '\0';
+                }
+            } else if (c == '\\') {
+                st->msg_escaped = true;
+            } else if (c == '"') {
+                st->msg_state = MM_M_SCAN;
+                st->msg_match_pos = 0;
+                st->msg_escaped = false;
+            } else if (st->msg_len + 1U < sizeof(st->status_msg)) {
+                unsigned char out_c = (c < 0x20U || c == 0x7FU) ? ' ' : c;
+                st->status_msg[st->msg_len++] = (char)out_c;
+                st->status_msg[st->msg_len] = '\0';
             }
             break;
         }

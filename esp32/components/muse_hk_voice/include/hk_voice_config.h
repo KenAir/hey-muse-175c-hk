@@ -77,6 +77,8 @@ typedef struct {
     bool stt_key_set;
     hk_tts_mode_t tts_mode;
     bool tts_ready;
+    char tts_voice[HK_VOICE_MAX + 1];
+    char tts_tone[HK_TONE_MAX + 1];
 } hk_voice_summary_t;
 
 void hk_voice_config_defaults(hk_voice_cfg_t *out);

@@ -1141,6 +1141,18 @@
       "zh_hk": "廣東話朗讀"
     },
     {
+      "en": "Engine",
+      "zh_hk": "引擎"
+    },
+    {
+      "en": "Voice",
+      "zh_hk": "聲線"
+    },
+    {
+      "en": "Style",
+      "zh_hk": "風格"
+    },
+    {
       "en": "Speech STT",
       "zh_hk": "廣東話識別"
     },

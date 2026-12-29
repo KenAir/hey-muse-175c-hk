@@ -264,7 +264,7 @@ static bool s_proxy_saving;
 #if CONFIG_MUSE_UI_THEME
 static lv_obj_t *s_appearance,*s_appearance_mode,*s_home_appearance,*s_appearance_status;
 #endif
-static lv_obj_t *s_home, *s_wifi, *s_muse, *s_ble, *s_sound, *s_voice, *s_sleep, *s_battery, *s_power, *s_text;
+static lv_obj_t *s_home, *s_wifi, *s_muse, *s_ble, *s_sound, *s_voice, *s_voice_tts, *s_sleep, *s_battery, *s_power, *s_text;
 #if CONFIG_MUSE_BOARD_WXM_WG1200
 static lv_obj_t *s_weather, *s_weatherxm;
 #endif
@@ -1021,7 +1021,7 @@ static void drop(lv_obj_t *p)
     if (p == s_avatar_sources) s_avatar_source_error = NULL;
 #endif
     forget_controls(p);   /* the bench's named controls never point into a freed page */
-    lv_obj_t **const pages[] = { &s_wifi, &s_muse, &s_ble, &s_sound, &s_voice, &s_sleep, &s_battery, &s_power, &s_text,
+    lv_obj_t **const pages[] = { &s_wifi, &s_muse, &s_ble, &s_sound, &s_voice, &s_voice_tts, &s_sleep, &s_battery, &s_power, &s_text,
                                  &s_talk, &s_chatp, &s_aboutp, &s_dev, &s_tests, &s_vib, &s_passp, &s_pass_lockp,
                                  &s_facep, &s_proxy,
 #if CONFIG_MUSE_WIFI_PORTAL
@@ -1054,7 +1054,7 @@ static void vib_leave(void);
  * under Vibration), freed on the way back to Settings. */
 static void drop_all_but(lv_obj_t *keep)
 {
-    lv_obj_t **const pages[] = { &s_wifi, &s_muse, &s_ble, &s_sound, &s_voice, &s_sleep, &s_battery, &s_power, &s_text,
+    lv_obj_t **const pages[] = { &s_wifi, &s_muse, &s_ble, &s_sound, &s_voice, &s_voice_tts, &s_sleep, &s_battery, &s_power, &s_text,
                                  &s_talk, &s_chatp, &s_aboutp, &s_dev, &s_tests, &s_vib, &s_passp, &s_pass_lockp,
                                  &s_facep, &s_proxy,
 #if CONFIG_MUSE_WIFI_PORTAL
@@ -4080,13 +4080,21 @@ static void on_about_fw(lv_event_t *e)
 
 static const muse_voice_ui_ops_t *s_voice_ops;
 static lv_obj_t *s_voice_lang_val, *s_voice_tts_val, *s_voice_stt_val, *s_voice_note;
+static lv_obj_t *s_voice_tts_engine_val, *s_voice_tts_voice_row, *s_voice_tts_voice_val;
+static lv_obj_t *s_voice_tts_tone_row, *s_voice_tts_tone_val, *s_voice_tts_note;
 
 static void on_voice_lang(lv_event_t *e);
+static void build_voice_page(lv_obj_t *tile);
+static void build_voice_tts_page(lv_obj_t *tile);
+static const page_t VOICE = { &s_voice, build_voice_page, NULL };
+static const page_t VOICE_TTS = { &s_voice_tts, build_voice_tts_page, &VOICE };
 
 void muse_settings_set_voice_ui_ops(const muse_voice_ui_ops_t *ops)
 {
     if (ops && (!ops->get_ui_zh_hk || !ops->set_ui_zh_hk || !ops->tts_mode_label ||
-                !ops->cycle_tts_mode || !ops->stt_mode_label || !ops->cycle_stt_mode || !ops->test_voice)) {
+                !ops->cycle_tts_mode || !ops->tts_voice_label || !ops->cycle_tts_voice ||
+                !ops->tts_voice_available || !ops->tts_tone_label || !ops->cycle_tts_tone ||
+                !ops->tts_tone_available || !ops->stt_mode_label || !ops->cycle_stt_mode || !ops->test_voice)) {
         ESP_LOGE("muse_settings_ui", "voice UI ops missing a callback; Language & Voice page disabled");
         ops = NULL;
     }
@@ -4103,13 +4111,67 @@ static void tick_voice(void)
     set_text(s_voice_stt_val, s_voice_ops->stt_mode_label());
 }
 
-static void on_voice_tts(lv_event_t *e)
+static void tick_voice_tts(void)
+{
+    if (!s_voice_ops || !s_voice_tts) {
+        return;
+    }
+    set_text(s_voice_tts_engine_val, s_voice_ops->tts_mode_label());
+    bool voice_on = s_voice_ops->tts_voice_available();
+    if (s_voice_tts_voice_row) {
+        lv_obj_set_flag(s_voice_tts_voice_row, LV_OBJ_FLAG_HIDDEN, !voice_on);
+    }
+    if (voice_on) {
+        set_text(s_voice_tts_voice_val, s_voice_ops->tts_voice_label());
+    }
+    bool tone_on = s_voice_ops->tts_tone_available();
+    if (s_voice_tts_tone_row) {
+        lv_obj_set_flag(s_voice_tts_tone_row, LV_OBJ_FLAG_HIDDEN, !tone_on);
+    }
+    if (tone_on) {
+        set_text(s_voice_tts_tone_val, s_voice_ops->tts_tone_label());
+    }
+}
+
+static void on_voice_tts_engine(lv_event_t *e)
 {
     (void)e;
     if (!s_voice_ops) {
         return;
     }
-    set_text(s_voice_tts_val, s_voice_ops->cycle_tts_mode());
+    (void)s_voice_ops->cycle_tts_mode();
+    set_text(s_voice_tts_note, "");
+    tick_voice_tts();
+}
+
+static void on_voice_tts_voice(lv_event_t *e)
+{
+    (void)e;
+    if (!s_voice_ops) {
+        return;
+    }
+    set_text(s_voice_tts_voice_val, s_voice_ops->cycle_tts_voice());
+    set_text(s_voice_tts_note, "");
+}
+
+static void on_voice_tts_tone(lv_event_t *e)
+{
+    (void)e;
+    if (!s_voice_ops) {
+        return;
+    }
+    set_text(s_voice_tts_tone_val, s_voice_ops->cycle_tts_tone());
+    set_text(s_voice_tts_note, "");
+}
+
+static void on_voice_tts_test(lv_event_t *e)
+{
+    (void)e;
+    if (!s_voice_ops) {
+        return;
+    }
+    bool ok = s_voice_ops->test_voice();
+    set_text(s_voice_tts_note, ok ? T("Playing test phrase...") : T("TTS not ready"));
 }
 
 static void on_voice_stt(lv_event_t *e)
@@ -4136,18 +4198,29 @@ static void build_voice_page(lv_obj_t *tile)
     lv_obj_t *list;
     s_voice = page(tile, T("Language & Voice"), true, &list);
     row(list, LV_SYMBOL_EDIT, T("UI Language"), &s_voice_lang_val, on_voice_lang, NULL);
-    row(list, LV_SYMBOL_VOLUME_MAX, T("Voice TTS"), &s_voice_tts_val, on_voice_tts, NULL);
+    row(list, LV_SYMBOL_VOLUME_MAX, T("Voice TTS"), &s_voice_tts_val, on_nav, (void *)&VOICE_TTS);
     row(list, LV_SYMBOL_AUDIO, T("Speech STT"), &s_voice_stt_val, on_voice_stt, NULL);
     button(list, T("Test Voice"), COLOR_ACCENT, on_voice_test, NULL);
     s_voice_note = note(list, "");
     tick_voice();
 }
 
+static void build_voice_tts_page(lv_obj_t *tile)
+{
+    lv_obj_t *list;
+    s_voice_tts = page(tile, T("Voice TTS"), true, &list);
+    row(list, LV_SYMBOL_VOLUME_MAX, T("Engine"), &s_voice_tts_engine_val, on_voice_tts_engine, NULL);
+    s_voice_tts_voice_row = row(list, LV_SYMBOL_AUDIO, T("Voice"), &s_voice_tts_voice_val, on_voice_tts_voice, NULL);
+    s_voice_tts_tone_row = row(list, LV_SYMBOL_EDIT, T("Style"), &s_voice_tts_tone_val, on_voice_tts_tone, NULL);
+    button(list, T("Test Voice"), COLOR_ACCENT, on_voice_tts_test, NULL);
+    s_voice_tts_note = note(list, "");
+    tick_voice_tts();
+}
+
 static const page_t WIFI = { &s_wifi, build_wifi_page, NULL };
 static const page_t MUSE = { &s_muse, build_muse_page, NULL };
 static const page_t BLE = { &s_ble, build_ble_page, NULL };
 static const page_t SOUND = { &s_sound, build_sound_page, NULL };
-static const page_t VOICE = { &s_voice, build_voice_page, NULL };
 static const page_t SLEEP = { &s_sleep, build_sleep_page, NULL };
 static const page_t FACE = { &s_facep, build_face_page, NULL };
 static const page_t BATTERY = { &s_battery, build_battery_page, NULL };
@@ -4418,11 +4491,17 @@ static void on_voice_lang(lv_event_t *e)
     if (s_tile) {
         lv_obj_t *old_home = s_home;
         lv_obj_t *old_voice = s_voice;
+        lv_obj_t *old_voice_tts = s_voice_tts;
         s_home = NULL;
         s_voice = NULL;
+        s_voice_tts = NULL;
         if (old_home) {
             lv_obj_add_flag(old_home, LV_OBJ_FLAG_HIDDEN);
             drop(old_home);
+        }
+        if (old_voice_tts) {
+            lv_obj_add_flag(old_voice_tts, LV_OBJ_FLAG_HIDDEN);
+            drop(old_voice_tts);
         }
         if (old_voice) {
             lv_obj_add_flag(old_voice, LV_OBJ_FLAG_HIDDEN);
@@ -4463,7 +4542,7 @@ void muse_settings_ui_build(lv_obj_t *tile)
  * Display. */
 static const char *const BENCH_PAGES[][2] = {
     { "home", NULL },          { "wifi", "wifi" },         { "muse", "muse" },   { "ble", "bluetooth" },
-    { "bluetooth", "bluetooth" }, { "sound", "sound" },    { "voice", "voice" }, { "sleep", "display" }, { "display", "display" },
+    { "bluetooth", "bluetooth" }, { "sound", "sound" },    { "voice", "voice" }, { "voice_tts", "voice_tts" }, { "sleep", "display" }, { "display", "display" },
     { "battery", "battery" },  { "talk", "talk" },         { "about", "about" }, { "developer", "developer" },
     { "passcode", "passcode" }, { "watchface", "watchface" }, { "tests", "tests" }, { "vibration", "vibration" },
 #if CONFIG_MUSE_UI_THEME
@@ -4573,6 +4652,8 @@ void muse_settings_ui_tick(bool visible)
         tick_sound();
     } else if (s_current == s_voice) {
         tick_voice();
+    } else if (s_current == s_voice_tts) {
+        tick_voice_tts();
     } else if (s_current == s_sleep) {
         tick_sleep();
     } else if (s_current == s_facep) {
@@ -4634,6 +4715,11 @@ void muse_settings_ui_open(const char *name)
             open_page(pages[i].page);
             return;
         }
+    }
+    if (!strcmp(name, "voice_tts") && s_voice_ops) {
+        open_page(&VOICE);
+        open_page(&VOICE_TTS);
+        return;
     }
     if (!strcmp(name, "passcode_lock") && muse_passcode_supported() && muse_passcode_on()) {
         open_page(&PASS);
@@ -4791,7 +4877,7 @@ const char *muse_settings_ui_page_name(void)
         const char *name;
     } names[] = {
         { s_home, "home" }, { s_wifi, "wifi" }, { s_muse, "muse" }, { s_ble, "bluetooth" },
-        { s_sound, "sound" }, { s_voice, "voice" }, { s_sleep, "sleep" }, { s_battery, "battery" }, { s_power, "power" },
+        { s_sound, "sound" }, { s_voice, "voice" }, { s_voice_tts, "voice_tts" }, { s_sleep, "sleep" }, { s_battery, "battery" }, { s_power, "power" },
         { s_text, "text" }, { s_talk, "talk" }, { s_aboutp, "about" }, { s_dev, "developer" },
         { s_tests, "tests" }, { s_vib, "vibration" }, { s_passp, "passcode" }, { s_pass_lockp, "passcode_lock" },
         { s_facep, "watchface" }, { s_proxy, "proxy" },

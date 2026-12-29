@@ -404,6 +404,24 @@ static esp_err_t nvs_save_str(const char *key, const char *val)
     return err;
 }
 
+static const char *normalize_voice_id(const char *voice)
+{
+    if (!voice) {
+        return NULL;
+    }
+    if (strcmp(voice, "Cantonese_ProfessionalHost（F）") == 0 ||
+        strcmp(voice, "Cantonese_ProfessionalHost（F)") == 0 ||
+        strcmp(voice, "Cantonese_ProfessionalHost(F)") == 0) {
+        return HK_MINIMAX_VOICE_HOST_F;
+    }
+    if (strcmp(voice, "Cantonese_ProfessionalHost（M）") == 0 ||
+        strcmp(voice, "Cantonese_ProfessionalHost（M)") == 0 ||
+        strcmp(voice, "Cantonese_ProfessionalHost(M)") == 0) {
+        return HK_MINIMAX_VOICE_HOST_M;
+    }
+    return voice;
+}
+
 esp_err_t hk_voice_config_init(void)
 {
     if (!s_lock) {
@@ -474,7 +492,7 @@ esp_err_t hk_voice_config_init(void)
         }
 
         if (nvs_load_str(h, KEY_TTS_VOICE, tmp, HK_VOICE_MAX + 1) && hk_voice_token_safe(tmp, HK_VOICE_MAX)) {
-            copy_str(cfg->tts_voice, sizeof(cfg->tts_voice), tmp);
+            copy_str(cfg->tts_voice, sizeof(cfg->tts_voice), normalize_voice_id(tmp));
         }
 
         if (nvs_load_str(h, KEY_TTS_REGION, tmp, HK_REGION_MAX + 1) && region_valid(tmp)) {
@@ -573,11 +591,14 @@ void hk_voice_config_get_summary(hk_voice_summary_t *out)
     if (!out) {
         return;
     }
+    memset(out, 0, sizeof(*out));
     out->ui_zh_hk = true;
     out->stt_mode = HK_STT_MUSE;
     out->stt_key_set = false;
     out->tts_mode = HK_TTS_GEMINI;
     out->tts_ready = false;
+    copy_str(out->tts_voice, sizeof(out->tts_voice), HK_GEMINI_TTS_DEFAULT_VOICE);
+    copy_str(out->tts_tone, sizeof(out->tts_tone), HK_TTS_DEFAULT_TONE);
     if (!lock_take()) {
         return;
     }
@@ -587,6 +608,8 @@ void hk_voice_config_get_summary(hk_voice_summary_t *out)
         out->stt_key_set = s_cfg.stt_key[0] != '\0';
         out->tts_mode = s_cfg.tts_mode;
         out->tts_ready = cfg_tts_ready_locked(&s_cfg);
+        copy_str(out->tts_voice, sizeof(out->tts_voice), s_cfg.tts_voice);
+        copy_str(out->tts_tone, sizeof(out->tts_tone), s_cfg.tts_tone);
     }
     lock_give();
 }
@@ -729,7 +752,8 @@ esp_err_t hk_voice_config_set_tts_model(const char *model)
 
 esp_err_t hk_voice_config_set_tts_voice(const char *voice)
 {
-    return set_str_field(KEY_TTS_VOICE, s_cfg.tts_voice, sizeof(s_cfg.tts_voice), voice, HK_VOICE_MAX, false);
+    return set_str_field(KEY_TTS_VOICE, s_cfg.tts_voice, sizeof(s_cfg.tts_voice),
+                         normalize_voice_id(voice), HK_VOICE_MAX, false);
 }
 
 esp_err_t hk_voice_config_set_tts_region(const char *region)

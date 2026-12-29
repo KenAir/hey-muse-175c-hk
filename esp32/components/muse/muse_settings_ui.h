@@ -43,6 +43,12 @@ typedef struct {
     void (*set_ui_zh_hk)(bool zh_hk);
     const char *(*tts_mode_label)(void);
     const char *(*cycle_tts_mode)(void);
+    const char *(*tts_voice_label)(void);
+    const char *(*cycle_tts_voice)(void);
+    bool (*tts_voice_available)(void);
+    const char *(*tts_tone_label)(void);
+    const char *(*cycle_tts_tone)(void);
+    bool (*tts_tone_available)(void);
     const char *(*stt_mode_label)(void);
     const char *(*cycle_stt_mode)(void);
     bool (*test_voice)(void);

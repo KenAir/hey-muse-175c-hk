@@ -272,7 +272,24 @@ static void test_builders(void)
     const cJSON *mso = cJSON_GetObjectItem(m1, "stream_options");
     assert(cJSON_IsObject(mso) && cJSON_IsTrue(cJSON_GetObjectItem(mso, "exclude_aggregated_audio")));
     assert_json_str(m1, "language_boost", "Chinese,Yue");
+    assert_json_str(m1, "text_normalization_mode", "basic");
     assert_json_str(m1, "output_format", "hex");
+    const cJSON *mpd = cJSON_GetObjectItem(m1, "pronunciation_dict");
+    assert(cJSON_IsObject(mpd));
+    const cJSON *mpt = cJSON_GetObjectItem(mpd, "tone");
+    assert(cJSON_IsArray(mpt) && cJSON_GetArraySize(mpt) >= 6);
+    bool has_muse_rule = false;
+    bool has_hea_rule = false;
+    for (int i = 0; i < cJSON_GetArraySize(mpt); i++) {
+        const cJSON *item = cJSON_GetArrayItem(mpt, i);
+        if (cJSON_IsString(item) && strcmp(item->valuestring, "Muse/(mjuːz)") == 0) {
+            has_muse_rule = true;
+        }
+        if (cJSON_IsString(item) && strcmp(item->valuestring, "hea/(hɛː)") == 0) {
+            has_hea_rule = true;
+        }
+    }
+    assert(has_muse_rule && has_hea_rule);
     const cJSON *mvs = cJSON_GetObjectItem(m1, "voice_setting");
     assert(cJSON_IsObject(mvs));
     assert_json_str(mvs, "voice_id", HK_MINIMAX_VOICE_CUTE);
@@ -320,6 +337,49 @@ static void test_builders(void)
     assert_json_str(cJSON_GetObjectItem(m5, "voice_setting"), "emotion", "calm");
     cJSON_Delete(m5);
     cJSON_free(mm_whisper);
+
+    /* Legacy full-width ProfessionalHost IDs normalize to official half-width format. */
+    char *mm_host_f = hk_tts_build_minimax_body_ex("新聞", NULL, "Cantonese_ProfessionalHost（F）", 100, 0, "neutral");
+    cJSON *m6 = parse_json(mm_host_f);
+    assert_json_str(cJSON_GetObjectItem(m6, "voice_setting"), "voice_id", HK_MINIMAX_VOICE_HOST_F);
+    cJSON_Delete(m6);
+    cJSON_free(mm_host_f);
+
+    char *mm_host_m = hk_tts_build_minimax_body_ex("新聞", NULL, "Cantonese_ProfessionalHost（M）", 100, 0, "neutral");
+    cJSON *m7 = parse_json(mm_host_m);
+    assert_json_str(cJSON_GetObjectItem(m7, "voice_setting"), "voice_id", HK_MINIMAX_VOICE_HOST_M);
+    cJSON_Delete(m7);
+    cJSON_free(mm_host_m);
+
+    /* Cross-engine model & voice compatibility guards when switching engines on device. */
+    assert(strcmp(hk_tts_resolve_model(HK_TTS_MINIMAX, "gemini-2.5-flash-preview-tts"), HK_MINIMAX_DEFAULT_MODEL) == 0);
+    assert(strcmp(hk_tts_resolve_model(HK_TTS_MINIMAX, "speech-02-turbo"), "speech-02-turbo") == 0);
+    assert(strcmp(hk_tts_resolve_model(HK_TTS_GEMINI, "speech-2.8-turbo"), HK_GEMINI_TTS_DEFAULT_MODEL) == 0);
+    assert(strcmp(hk_tts_resolve_model(HK_TTS_GEMINI, "gemini-2.5-pro-preview-tts"), "gemini-2.5-pro-preview-tts") == 0);
+    assert(strcmp(hk_tts_resolve_model(HK_TTS_RELAY, "speech-2.8-turbo"), HK_RELAY_DEFAULT_MODEL) == 0);
+    assert(strcmp(hk_tts_resolve_model(HK_TTS_RELAY, "gemini-2.5-flash-preview-tts"), HK_RELAY_DEFAULT_MODEL) == 0);
+    assert(strcmp(hk_tts_resolve_model(HK_TTS_RELAY, "kokoro"), "kokoro") == 0);
+
+    assert(strcmp(hk_tts_resolve_voice(HK_TTS_MINIMAX, "Aoede"), HK_MINIMAX_VOICE_CUTE) == 0);
+    assert(strcmp(hk_tts_resolve_voice(HK_TTS_MINIMAX, HK_AZURE_VOICE_FEMALE_2), HK_MINIMAX_VOICE_CUTE) == 0);
+    assert(strcmp(hk_tts_resolve_voice(HK_TTS_MINIMAX, "moss_audio_custom_1"), "moss_audio_custom_1") == 0);
+    assert(strcmp(hk_tts_resolve_voice(HK_TTS_GEMINI, HK_MINIMAX_VOICE_HOST_F), HK_GEMINI_TTS_DEFAULT_VOICE) == 0);
+    assert(strcmp(hk_tts_resolve_voice(HK_TTS_GEMINI, HK_AZURE_VOICE_MALE), HK_GEMINI_TTS_DEFAULT_VOICE) == 0);
+    assert(strcmp(hk_tts_resolve_voice(HK_TTS_GEMINI, "Kore"), "Kore") == 0);
+    assert(strcmp(hk_tts_resolve_voice(HK_TTS_AZURE, HK_MINIMAX_VOICE_HOST_F), HK_AZURE_VOICE_FEMALE) == 0);
+    assert(strcmp(hk_tts_resolve_voice(HK_TTS_AZURE, "Aoede"), HK_AZURE_VOICE_FEMALE) == 0);
+    assert(strcmp(hk_tts_resolve_voice(HK_TTS_AZURE, HK_AZURE_VOICE_MALE), HK_AZURE_VOICE_MALE) == 0);
+    assert(strcmp(hk_tts_resolve_voice(HK_TTS_RELAY, HK_MINIMAX_VOICE_CUTE), HK_AZURE_VOICE_FEMALE_2) == 0);
+    assert(strcmp(hk_tts_resolve_voice(HK_TTS_RELAY, "Aoede"), HK_AZURE_VOICE_FEMALE_2) == 0);
+    assert(strcmp(hk_tts_resolve_voice(HK_TTS_RELAY, "zf_xiaoxiao"), "zf_xiaoxiao") == 0);
+
+    /* Switching from Gemini to MiniMax falls back cleanly in built payload. */
+    char *mm_from_gm = hk_tts_build_minimax_body_ex("測試", "gemini-2.5-flash-preview-tts", "Aoede", 100, 0, "neutral");
+    cJSON *m8 = parse_json(mm_from_gm);
+    assert_json_str(m8, "model", HK_MINIMAX_DEFAULT_MODEL);
+    assert_json_str(cJSON_GetObjectItem(m8, "voice_setting"), "voice_id", HK_MINIMAX_VOICE_CUTE);
+    cJSON_Delete(m8);
+    cJSON_free(mm_from_gm);
 }
 
 static void test_ring(void)
@@ -611,27 +671,36 @@ static void test_minimax_sse(void)
     n = hk_tts_minimax_sse_feed(&st, (const uint8_t *)overlap, strlen(overlap), out, sizeof(out));
     assert(n == 2 && out[0] == 0x0A && out[1] == 0x0B && st.api_error == false);
 
-    /* Non-zero status_code (1004, -1, 01) sets api_error both whole and byte-by-byte. */
+    /* Non-zero status_code (1004, 2013, -1, 01) sets api_error + captures code & msg. */
     static const char err_1004[] = "{\"base_resp\":{\"status_code\":1004,\"status_msg\":\"login fail\"}}";
     hk_tts_minimax_sse_init(&st);
     assert(hk_tts_minimax_sse_feed(&st, (const uint8_t *)err_1004, strlen(err_1004), out, sizeof(out)) == 0);
     assert(st.api_error == true);
+    assert(st.status_code == 1004);
+    assert(strcmp(st.status_msg, "login fail") == 0);
 
     hk_tts_minimax_sse_init(&st);
     for (size_t i = 0; i < strlen(err_1004); i++) {
         (void)hk_tts_minimax_sse_feed(&st, (const uint8_t *)(err_1004 + i), 1, out, sizeof(out));
     }
     assert(st.api_error == true);
+    assert(st.status_code == 1004);
+    assert(strcmp(st.status_msg, "login fail") == 0);
+
+    static const char err_2013[] = "{\"base_resp\":{\"status_msg\":\"invalid voice_id\",\"status_code\":2013}}";
+    hk_tts_minimax_sse_init(&st);
+    assert(hk_tts_minimax_sse_feed(&st, (const uint8_t *)err_2013, strlen(err_2013), out, sizeof(out)) == 0);
+    assert(st.api_error == true && st.status_code == 2013 && strcmp(st.status_msg, "invalid voice_id") == 0);
 
     static const char err_neg[] = "{\"base_resp\":{\"status_code\": -1}}";
     hk_tts_minimax_sse_init(&st);
     assert(hk_tts_minimax_sse_feed(&st, (const uint8_t *)err_neg, strlen(err_neg), out, sizeof(out)) == 0);
-    assert(st.api_error == true);
+    assert(st.api_error == true && st.status_code == -1);
 
     static const char err_01[] = "{\"base_resp\":{\"status_code\":01}}";
     hk_tts_minimax_sse_init(&st);
     assert(hk_tts_minimax_sse_feed(&st, (const uint8_t *)err_01, strlen(err_01), out, sizeof(out)) == 0);
-    assert(st.api_error == true);
+    assert(st.api_error == true && st.status_code == 1);
 
     /* Output cap guard: never writes past out_cap. */
     uint8_t guarded[4] = {0xAA, 0xAA, 0x55, 0x55};

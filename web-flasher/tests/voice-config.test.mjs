@@ -220,12 +220,12 @@ test("parseVoiceStatus parses minimal and full @voice lines and ignores other li
 
   const minimax = parseVoiceStatus(
     '@voice {"ui_lang":"zh_hk","stt":"muse","stt_key_set":false,"tts":"minimax","tts_key_set":true,'
-    + '"tts_model":"speech-2.8-turbo","tts_voice":"Cantonese_ProfessionalHost（F）","tts_speed":105,"tts_pitch":-4,"tts_tone":"gentle"}',
+    + '"tts_model":"speech-2.8-turbo","tts_voice":"Cantonese_ProfessionalHost (F)","tts_speed":105,"tts_pitch":-4,"tts_tone":"gentle"}',
   );
   assert.equal(minimax.tts, "minimax");
   assert.equal(minimax.tts_key_set, true);
   assert.equal(minimax.tts_model, "speech-2.8-turbo");
-  assert.equal(minimax.tts_voice, "Cantonese_ProfessionalHost（F）");
+  assert.equal(minimax.tts_voice, "Cantonese_ProfessionalHost (F)");
   assert.equal(minimax.tts_pitch, -4);
   assert.equal(minimax.tts_tone, "gentle");
 });
@@ -459,7 +459,7 @@ test("buildVoiceCommands emits mode-scoped ordered lines and preserves saved fie
       tts: "minimax",
       ttsKey: longKey350,
       ttsModel: MINIMAX_DEFAULT_MODEL,
-      ttsVoice: "Cantonese_ProfessionalHost（F）",
+      ttsVoice: "Cantonese_ProfessionalHost (F)",
       ttsSpeed: 105,
       ttsPitch: -3,
       ttsTone: "cheerful",
@@ -472,7 +472,7 @@ test("buildVoiceCommands emits mode-scoped ordered lines and preserves saved fie
       ">voice.tts=minimax",
       `>voice.tts_key=${longKey350}`,
       ">voice.tts_model=speech-2.8-turbo",
-      ">voice.tts_voice=Cantonese_ProfessionalHost（F）",
+      ">voice.tts_voice=Cantonese_ProfessionalHost (F)",
       ">voice.tts_speed=105",
       ">voice.tts_pitch=-3",
       ">voice.tts_tone=cheerful",
@@ -483,7 +483,7 @@ test("buildVoiceCommands emits mode-scoped ordered lines and preserves saved fie
   assert.equal(validateKeySafe("k".repeat(512)), true);
   assert.equal(validateKeySafe("k".repeat(513)), false);
   assert.throws(() => buildVoiceCommands({ uiLang: "zh_hk", stt: "muse", tts: "minimax", ttsKey: "k".repeat(513) }));
-  assert.equal(validateTokenSafe("Cantonese_ProfessionalHost（M）", 96), true);
+  assert.equal(validateTokenSafe("Cantonese_ProfessionalHost (M)", 96), true);
   assert.equal(validateTokenSafe("你".repeat(33), 96), false); // 99 UTF-8 bytes > 96
   assert.equal(MINIMAX_MODELS.length, 4);
   assert.equal(MINIMAX_VOICES.length, 6);

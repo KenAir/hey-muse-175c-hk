@@ -49,8 +49,8 @@ export const MINIMAX_VOICES = Object.freeze([
   "Cantonese_GentleLady",
   "Cantonese_KindWoman",
   "Cantonese_PlayfulMan",
-  "Cantonese_ProfessionalHost（F）",
-  "Cantonese_ProfessionalHost（M）",
+  "Cantonese_ProfessionalHost (F)",
+  "Cantonese_ProfessionalHost (M)",
 ]);
 export const EDGE_VOICES = Object.freeze([
   "zh-HK-HiuGaaiNeural",
@@ -112,8 +112,8 @@ export const maskLogLine = (line) => redactText(line);
 const UTF8_ENCODER = new TextEncoder();
 
 // Mirrors hk_voice_token_safe() in hk_voice_config.c: UTF-8 byte length <= maxLen,
-// rejecting ASCII control chars (< 0x20 or 0x7F) while permitting UTF-8 voice IDs
-// such as Cantonese_ProfessionalHost（F）.
+// rejecting ASCII control chars (< 0x20 or 0x7F) while permitting spaces and UTF-8 voice IDs
+// such as Cantonese_ProfessionalHost (F).
 export function validateTokenSafe(value, maxLen) {
   if (typeof value !== "string") return false;
   const bytes = UTF8_ENCODER.encode(value);

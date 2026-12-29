@@ -98,6 +98,8 @@ class UpstreamHookContracts(unittest.TestCase):
         ui = _read(MUSE / "muse_settings_ui.c")
         setter = _between(ui, "void muse_settings_set_voice_ui_ops(", "\n}")
         for cb in ("get_ui_zh_hk", "set_ui_zh_hk", "tts_mode_label", "cycle_tts_mode",
+                   "tts_voice_label", "cycle_tts_voice", "tts_voice_available",
+                   "tts_tone_label", "cycle_tts_tone", "tts_tone_available",
                    "stt_mode_label", "cycle_stt_mode", "test_voice"):
             self.assertIn(f"!ops->{cb}", setter)
 
@@ -110,7 +112,8 @@ class UpstreamHookContracts(unittest.TestCase):
 
         voice_page = _between(ui, "static void build_voice_page(", "\nstatic const page_t WIFI")
         for label in ('T("Language & Voice")', 'T("UI Language")', 'T("Voice TTS")',
-                      'T("Speech STT")', 'T("Test Voice")'):
+                      'T("Speech STT")', 'T("Test Voice")', 'T("Engine")',
+                      'T("Voice")', 'T("Style")', '(void *)&VOICE_TTS'):
             self.assertIn(label, voice_page)
 
         on_test = _between(ui, "static void on_voice_test(", "\nstatic void build_voice_page(")
@@ -119,14 +122,20 @@ class UpstreamHookContracts(unittest.TestCase):
 
         drop_fn = _between(ui, "static void drop(lv_obj_t *p)", "static void vib_leave(")
         self.assertIn("&s_voice", drop_fn)
+        self.assertIn("&s_voice_tts", drop_fn)
         drop_all_fn = _between(ui, "static void drop_all_but(", "static void show(")
         self.assertIn("&s_voice", drop_all_fn)
+        self.assertIn("&s_voice_tts", drop_all_fn)
         open_fn = _between(ui, "void muse_settings_ui_open(", "void muse_settings_ui_go_home(")
         self.assertIn('{ "voice", &VOICE }', open_fn)
         self.assertIn("if (pages[i].page == &VOICE && !s_voice_ops) return;", open_fn)
+        self.assertIn('!strcmp(name, "voice_tts")', open_fn)
         self.assertIn('{ s_voice, "voice" }', _between(ui, "const char *muse_settings_ui_page_name(", "\n}"))
+        self.assertIn('{ s_voice_tts, "voice_tts" }', _between(ui, "const char *muse_settings_ui_page_name(", "\n}"))
         self.assertIn("else if (s_current == s_voice)", ui)
+        self.assertIn("else if (s_current == s_voice_tts)", ui)
         self.assertIn('{ "voice", "voice" }', ui)
+        self.assertIn('{ "voice_tts", "voice_tts" }', ui)
 
     def test_startup_wiring_and_psram_stack_safety(self) -> None:
         glue = _read(MAIN / "muse_glue.c")
