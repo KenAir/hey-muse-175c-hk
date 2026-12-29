@@ -987,7 +987,7 @@ static bool has_day_prefix_before(const char *hay, const char *pos)
 static bool has_genuine_sunset_zh(const char *hay)
 {
     static const char *const k_other[] = {
-        "日出", "黃昏", "黃金時刻", "魔幻時刻",
+        "日出", "黃昏", "黃金時刻", "黃金時間", "魔幻時刻",
     };
     if (matches_any_phrase(hay, k_other, sizeof(k_other) / sizeof(k_other[0]), NULL, 0)) {
         return true;
@@ -1030,8 +1030,8 @@ void hk_weather_match_voice_query(const char *heard_utf8,
     };
     static const char *const k_weather_zh[] = {
         "天氣", "天色", "幾多度", "幾度", "溫度", "氣溫",
-        "落雨", "落大雨", "落微雨", "落唔落雨", "有冇雨", "帶遮", "雨傘", "雨量",
-        "濕度", "紫外線", "風球", "警告", "黑雨", "紅雨", "黃雨",
+        "落雨", "落大雨", "落微雨", "落唔落雨", "有冇雨", "帶遮", "帶唔帶遮", "雨傘", "雨量",
+        "濕度", "紫外線", "風球", "打風", "幾號波", "警告", "黑雨", "紅雨", "黃雨",
         "雷暴", "酷熱", "寒冷", "好唔好天", "熱唔熱", "凍唔凍",
     };
     static const char *const k_weather_en[] = {

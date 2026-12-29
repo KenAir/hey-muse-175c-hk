@@ -222,14 +222,14 @@ static const hk_warning_meta_t s_warning_table[] = {
     { "WHOT",   "酷熱",     "Very Hot",      60, 1 },
     { "WCOLD",  "寒冷",     "Cold",          60, 1 },
 
-    /* Other HKO warnings (50) */
+    /* Life-safety & other HKO warnings (50..96) */
     { "WFIRER", "紅色火災", "Red Fire",      50, 2 },
     { "WFIREY", "黃色火災", "Yellow Fire",   50, 0 },
     { "WMSGNL", "季候風",   "Monsoon",       50, 1 },
     { "WFROST", "霜凍",     "Frost",         50, 0 },
-    { "WFNTSA", "新界水浸", "NT Flooding",   50, 0 },
-    { "WL",     "山泥傾瀉", "Landslip",      50, 0 },
-    { "WTMW",   "海嘯",     "Tsunami",       50, 0 },
+    { "WFNTSA", "新界水浸", "NT Flooding",   65, 1 },
+    { "WL",     "山泥傾瀉", "Landslip",      68, 1 },
+    { "WTMW",   "海嘯",     "Tsunami",       96, 2 },
 };
 
 static const hk_warning_meta_t *find_warning_meta(const char *key)

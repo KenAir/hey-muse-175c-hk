@@ -42,7 +42,7 @@ static const char *TAG = "hk_weather_net";
 #define NET_TASK_STACK           8192
 #define NET_TASK_PRIO            3
 #define NET_JOB_QUEUE_LEN        6
-#define NET_BODY_CAP             16384
+#define NET_BODY_CAP             24576
 #define NET_HTTP_TIMEOUT_MS      10000
 #define NET_REQ_GAP_MS           250
 #define NET_RETRY_GAP_MS         250
@@ -740,12 +740,13 @@ void hk_weather_net_get_snapshot(hk_weather_snapshot_t *out, int64_t *now_ms_out
     if (!out) {
         return;
     }
-    if (s_state_lock && s_snap &&
-        xSemaphoreTake(s_state_lock, pdMS_TO_TICKS(50)) == pdTRUE) {
+    if (!s_state_lock || !s_snap) {
+        memset(out, 0, sizeof(*out));
+        return;
+    }
+    if (xSemaphoreTake(s_state_lock, pdMS_TO_TICKS(50)) == pdTRUE) {
         memcpy(out, s_snap, sizeof(*out));
         xSemaphoreGive(s_state_lock);
-    } else {
-        memset(out, 0, sizeof(*out));
     }
 }
 

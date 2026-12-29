@@ -184,8 +184,11 @@ static char *status_json_alloc(uint8_t district_idx,
         }
         for (uint8_t i = 0; ok && i < count; i++) {
             const hk_weather_warning_t *w = &snap->warnings[i];
-            const char *text = (w->code[0] != '\0') ? w->code : w->label_zh;
-            cJSON *item = cJSON_CreateString(text);
+            const char *lbl = (w->code[0] != '\0') ? w->code : w->label_zh;
+            if (!lbl || lbl[0] == '\0') {
+                continue;
+            }
+            cJSON *item = cJSON_CreateString(lbl);
             if (!item || !cJSON_AddItemToArray(warns, item)) {
                 cJSON_Delete(item);
                 ok = false;

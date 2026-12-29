@@ -173,6 +173,14 @@ static void test_db(void)
     assert(hk_weather_db_warning_info("WHOT", "WHOT", NULL, NULL, &p_whot, NULL));
     assert(p_tc10 > p_wrainb && p_wrainb > p_tc8ne &&
            p_tc8ne > p_wrainr && p_wrainr > p_wts && p_wts > p_whot);
+
+    uint8_t p_wtmw = 0, s_wtmw = 0, p_wl = 0, s_wl = 0, p_wfntsa = 0, s_wfntsa = 0;
+    assert(hk_weather_db_warning_info("WTMW", "WTMW", NULL, NULL, &p_wtmw, &s_wtmw));
+    assert(hk_weather_db_warning_info("WL", "WL", NULL, NULL, &p_wl, &s_wl));
+    assert(hk_weather_db_warning_info("WFNTSA", "WFNTSA", NULL, NULL, &p_wfntsa, &s_wfntsa));
+    assert(p_wtmw > p_whot && s_wtmw == 2);
+    assert(p_wl > p_whot && s_wl == 1);
+    assert(p_wfntsa > p_whot && s_wfntsa == 1);
 }
 
 static void test_parse_rhrread_day_and_night(void)
@@ -483,6 +491,18 @@ static void test_speech_and_voice_query(void)
     hk_weather_match_voice_query("今日幾點日落", &q);
     assert(q.matched && q.district_idx == -1 && q.ask_sunset_only);
 
+    hk_weather_match_voice_query("黃金時間幾點", &q);
+    assert(q.matched && q.district_idx == -1 && q.ask_sunset_only);
+
+    hk_weather_match_voice_query("聽日打風嗎", &q);
+    assert(q.matched && !q.ask_sunset_only);
+
+    hk_weather_match_voice_query("掛幾號波", &q);
+    assert(q.matched && !q.ask_sunset_only);
+
+    hk_weather_match_voice_query("出門帶唔帶遮", &q);
+    assert(q.matched && !q.ask_sunset_only);
+
     /* Cantonese day-prefix + 落 collision regressions. */
     hk_weather_match_voice_query("今日落街食飯", &q);
     assert(!q.matched);
@@ -540,9 +560,10 @@ static void test_config_and_console(void)
     s_mock_snap.districts[HK_WEATHER_DEFAULT_DISTRICT].rain_mm = 0;
     s_mock_snap.srs.valid = true;
     s_mock_snap.srs.set_min = 1069;
-    s_mock_snap.warning_count = 1;
+    s_mock_snap.warning_count = 2;
     strcpy(s_mock_snap.warnings[0].code, "TC8NE");
     strcpy(s_mock_snap.warnings[0].label_zh, "8號風球");
+    /* warnings[1] intentionally left empty to verify empty-warning skip guard */
 
     hk_weather_console_ops_t ops = {
         .on_refresh = on_refresh,
@@ -639,14 +660,24 @@ class HkWeatherStaticContractTest(unittest.TestCase):
             "hk_transit_",
             "muse_hk_transit",
         )
-        comment_re = re.compile(r"/\*.*?\*/|//[^\n]*", re.DOTALL)
+        comment_re = re.compile(
+            r'"(?:\\.|[^"\\])*"|\'(?:\\.|[^\'\\])*\'|/\*.*?\*/|//[^\n]*',
+            re.DOTALL,
+        )
         for path in sorted(COMP.rglob("*")):
             if path.suffix not in (".c", ".h", ".txt") and path.name != "Kconfig":
                 continue
             text = path.read_text(encoding="utf-8")
             for term in forbidden_raw:
                 self.assertNotIn(term, text, f"{path.name} contains forbidden {term}")
-            code = comment_re.sub("", text) if path.suffix in (".c", ".h") else text
+            code = (
+                comment_re.sub(
+                    lambda m: m.group(0) if m.group(0)[0] in ('"', "'") else "",
+                    text,
+                )
+                if path.suffix in (".c", ".h")
+                else text
+            )
             for term in forbidden_code:
                 self.assertNotIn(term, code, f"{path.name} contains forbidden {term}")
 

@@ -722,7 +722,10 @@ void hk_weather_ui_mark_dirty(void)
 
 void hk_weather_ui_set_visible(bool visible)
 {
-    atomic_store(&s_visible, visible);
+    bool prev = atomic_exchange(&s_visible, visible);
+    if (visible == prev) {
+        return;
+    }
     if (visible) {
         s_last_tick_ms = ui_now_ms();
         atomic_store(&s_dirty, false);
@@ -787,11 +790,11 @@ void hk_weather_ui_build(lv_obj_t *tile)
     lv_obj_set_size(s_main, lv_pct(100), lv_pct(100));
     style_clear_box(s_main);
 
-    /* 1. Top centered district button (190 x 38, y = 34) */
-    lv_obj_t *dist_btn = make_btn(s_main, 190, 38, 19, COL_BTN, COL_TEAL_BORDER,
+    /* 1. Top centered district button (216 x 38, y = 34) */
+    lv_obj_t *dist_btn = make_btn(s_main, 216, 38, 19, COL_BTN, COL_TEAL_BORDER,
                                   on_dist_open_clicked, NULL, ui_font16(), &s_dist_lbl);
     lv_obj_align(dist_btn, LV_ALIGN_TOP_MID, 0, 34);
-    lv_obj_set_width(s_dist_lbl, 170);
+    lv_obj_set_width(s_dist_lbl, 196);
     lv_obj_set_height(s_dist_lbl, lv_font_get_line_height(ui_font16()));
     lv_label_set_long_mode(s_dist_lbl, LV_LABEL_LONG_MODE_DOTS);
 
@@ -964,17 +967,17 @@ void hk_weather_ui_build(lv_obj_t *tile)
     lv_obj_t *back_lbl = NULL;
     lv_obj_t *back_btn = make_btn(s_picker, 52, 40, 20, COL_BTN, COL_CARD_BORDER,
                                   on_picker_back_clicked, NULL, ui_font16(), &back_lbl);
-    lv_obj_align(back_btn, LV_ALIGN_TOP_MID, -88, 44);
+    lv_obj_align(back_btn, LV_ALIGN_TOP_MID, -94, 44);
     lv_label_set_text(back_lbl, LV_SYMBOL_LEFT);
 
     s_pick_title_lbl = lv_label_create(s_picker);
-    lv_obj_set_width(s_pick_title_lbl, 156);
+    lv_obj_set_width(s_pick_title_lbl, 176);
     lv_obj_set_height(s_pick_title_lbl, lv_font_get_line_height(ui_font20()));
     lv_label_set_long_mode(s_pick_title_lbl, LV_LABEL_LONG_MODE_DOTS);
     lv_obj_set_style_text_font(s_pick_title_lbl, ui_font20(), 0);
     lv_obj_set_style_text_color(s_pick_title_lbl, lv_color_hex(COL_TEXT), 0);
     lv_obj_set_style_text_align(s_pick_title_lbl, LV_TEXT_ALIGN_CENTER, 0);
-    lv_obj_align(s_pick_title_lbl, LV_ALIGN_TOP_MID, 24, 52);
+    lv_obj_align(s_pick_title_lbl, LV_ALIGN_TOP_MID, 28, 52);
 
     /* Step 1: 3 wide region buttons (280 x 54) */
     for (int r = 0; r < HK_REGION_COUNT; r++) {
