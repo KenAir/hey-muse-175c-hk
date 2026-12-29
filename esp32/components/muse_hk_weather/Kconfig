@@ -1,0 +1,10 @@
+menu "Muse HK Weather & Sunset Radar"
+    config MUSE_HK_WEATHER
+        bool "Enable Hong Kong Observatory weather & sunset radar screen"
+        depends on MUSE_ENABLED
+        default n
+        help
+            Adds a standalone HKO weather & sunset golden-hour screen right of Home,
+            with pure on-device 18-district selection, battery-first TTL caching,
+            Cantonese voice briefing/query, and wired-USB console commands.
+endmenu
