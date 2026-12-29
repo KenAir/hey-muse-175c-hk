@@ -147,11 +147,11 @@ static bool hkt_from_epoch(time_t utc_sec,
 static void notify_dirty(void)
 {
     void (*cb)(void) = NULL;
-    if (s_state_lock && xSemaphoreTake(s_state_lock, pdMS_TO_TICKS(50)) == pdTRUE) {
+    if (!s_state_lock) {
+        cb = s_dirty_cb;
+    } else if (xSemaphoreTake(s_state_lock, pdMS_TO_TICKS(50)) == pdTRUE) {
         cb = s_dirty_cb;
         xSemaphoreGive(s_state_lock);
-    } else {
-        cb = s_dirty_cb;
     }
     if (cb) {
         cb();
@@ -179,12 +179,16 @@ static int http_get_into(const char *url, char *buf, size_t cap, size_t *len_out
 
     pace_requests();
 
-    for (int attempt = 0; attempt < 2; attempt++) {
+    bool use_bundle = false;
+    bool retried_open = false;
+    bool retried_http = false;
+
+    for (int iter = 0; iter < 3; iter++) {
         esp_http_client_config_t hcfg = {
             .url = url,
             .timeout_ms = NET_HTTP_TIMEOUT_MS,
-            .cert_pem = (attempt == 0) ? HK_WEATHER_HKPOST_ROOT_CA3_PEM : NULL,
-            .crt_bundle_attach = (attempt == 0) ? NULL : esp_crt_bundle_attach,
+            .cert_pem = use_bundle ? NULL : HK_WEATHER_HKPOST_ROOT_CA3_PEM,
+            .crt_bundle_attach = use_bundle ? esp_crt_bundle_attach : NULL,
             .buffer_size = 2048,
             .buffer_size_tx = 512,
             .keep_alive_enable = false,
@@ -199,11 +203,13 @@ static int http_get_into(const char *url, char *buf, size_t cap, size_t *len_out
 
         esp_err_t err = esp_http_client_open(client, 0);
         if (err != ESP_OK) {
-            ESP_LOGW(TAG, "HTTP open failed (attempt %d, %s): %d",
-                     attempt, url, (int)err);
+            ESP_LOGW(TAG, "HTTP open failed (iter %d, bundle=%d, %s): %d",
+                     iter, use_bundle ? 1 : 0, url, (int)err);
             esp_http_client_cleanup(client);
             s_last_req_ms = now_ms();
-            if (attempt == 0) {
+            if (!retried_open) {
+                retried_open = true;
+                use_bundle = true;
                 vTaskDelay(pdMS_TO_TICKS(NET_RETRY_GAP_MS));
                 continue;
             }
@@ -213,11 +219,13 @@ static int http_get_into(const char *url, char *buf, size_t cap, size_t *len_out
         int64_t hdr_len = esp_http_client_fetch_headers(client);
         int status = esp_http_client_get_status_code(client);
         if (hdr_len < 0) {
-            ESP_LOGW(TAG, "HTTP headers failed (attempt %d, %s)", attempt, url);
+            ESP_LOGW(TAG, "HTTP headers failed (iter %d, bundle=%d, %s)",
+                     iter, use_bundle ? 1 : 0, url);
             esp_http_client_close(client);
             esp_http_client_cleanup(client);
             s_last_req_ms = now_ms();
-            if (attempt == 0) {
+            if (!retried_http) {
+                retried_http = true;
                 vTaskDelay(pdMS_TO_TICKS(NET_RETRY_GAP_MS));
                 continue;
             }
@@ -255,8 +263,10 @@ static int http_get_into(const char *url, char *buf, size_t cap, size_t *len_out
         esp_http_client_cleanup(client);
         s_last_req_ms = now_ms();
 
-        if (status == 429 && attempt == 0) {
-            ESP_LOGW(TAG, "HTTP 429 from %s; retrying once", url);
+        if (status == 429 && !retried_http) {
+            retried_http = true;
+            ESP_LOGW(TAG, "HTTP 429 from %s; retrying once (bundle=%d)",
+                     url, use_bundle ? 1 : 0);
             vTaskDelay(pdMS_TO_TICKS(NET_RATE_LIMIT_GAP_MS));
             continue;
         }
@@ -333,6 +343,17 @@ static void do_refresh(bool force)
     bool need_srs_tmr = srs_needs_tomorrow(&s_work->srs, tmr_ok, today_ymd, now_min, tmr_ymd);
 
     if (!need_rhr && !need_warn && !need_fnd && !need_srs_today && !need_srs_tmr) {
+        bool cleared_err = false;
+        if (xSemaphoreTake(s_state_lock, portMAX_DELAY) == pdTRUE) {
+            if (s_snap->last_net_error) {
+                s_snap->last_net_error = false;
+                cleared_err = true;
+            }
+            xSemaphoreGive(s_state_lock);
+        }
+        if (cleared_err) {
+            notify_dirty();
+        }
         return;
     }
 
