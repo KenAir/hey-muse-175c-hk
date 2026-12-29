@@ -502,10 +502,12 @@ int main() {
     g_enabled = true;
     g_local_query_calls = 0;
     s_posts = 0; s_dones = 0; s_fails = 0;
+    const uint32_t gen = s_gen.load();
     s_mic_pos = 0; s_mic_len = 16000;
-    turn_begin(1);
+    turn_begin(gen);
     s_turn.end_requested = true;
     assert(record_ext_stt());
+    assert(s_turn.phase == P_WAIT_FINAL);
     g_state = MUSE_STT_DONE;
     strlcpy(g_text, "今日沙田天氣點樣", sizeof(g_text));
     check_turn();
@@ -514,9 +516,10 @@ int main() {
     assert(s_turn.chat_posted && !s_turn.ext_stt && s_turn.phase == P_IDLE);
 
     s_mic_pos = 0; s_mic_len = 16000;
-    turn_begin(1);
+    turn_begin(gen);
     s_turn.end_requested = true;
     assert(record_ext_stt());
+    assert(s_turn.phase == P_WAIT_FINAL);
     g_state = MUSE_STT_DONE;
     strlcpy(g_text, "講個笑話", sizeof(g_text));
     check_turn();
@@ -608,6 +611,7 @@ static bool fake_weather_hook(const char *cmd, const char *val, const char **res
 }
 int main(void) {
     muse_ble_set_wired_cmd_hook(fake_hook);
+    assert(!muse_ble_add_wired_cmd_hook(NULL));
     assert(muse_ble_add_wired_cmd_hook(fake_weather_hook));
     assert(muse_ble_add_wired_cmd_hook(fake_weather_hook)); /* idempotent dedup */
 
