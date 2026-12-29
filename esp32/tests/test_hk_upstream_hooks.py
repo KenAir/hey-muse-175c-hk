@@ -30,6 +30,7 @@ import unittest
 ROOT = Path(__file__).resolve().parents[1]
 MUSE = ROOT / "components" / "muse"
 HK = ROOT / "components" / "muse_hk_voice"
+HK_WEATHER = ROOT / "components" / "muse_hk_weather"
 MAIN = ROOT / "main"
 
 
@@ -55,6 +56,8 @@ class UpstreamHookContracts(unittest.TestCase):
         muse_cmake = _read(MUSE / "CMakeLists.txt")
         self.assertNotIn("muse_hk_voice", muse_cmake)
         self.assertNotIn("hk_voice", muse_cmake)
+        self.assertNotIn("muse_hk_weather", muse_cmake)
+        self.assertNotIn("hk_weather", muse_cmake)
 
         hk_include = re.compile(r'#include\s*[<"]hk_[a-zA-Z0-9_]*\.h[>"]')
         for path in MUSE.rglob("*"):
@@ -62,18 +65,27 @@ class UpstreamHookContracts(unittest.TestCase):
                 text = path.read_text(encoding="utf-8", errors="replace")
                 self.assertIsNone(hk_include.search(text), f"{path.relative_to(ROOT)} includes hk_*.h")
                 self.assertNotIn("muse_hk_voice", text, f"{path.relative_to(ROOT)} references muse_hk_voice")
+                self.assertNotIn("muse_hk_weather", text, f"{path.relative_to(ROOT)} references muse_hk_weather")
+                self.assertNotIn("hk_weather", text, f"{path.relative_to(ROOT)} references hk_weather")
 
         hk_cmake = _read(HK / "CMakeLists.txt")
         self.assertIn("REQUIRES nvs_flash cjson freertos muse", hk_cmake)
         self.assertIn('"hk_voice.c"', hk_cmake)
 
+        weather_cmake = _read(HK_WEATHER / "CMakeLists.txt")
+        self.assertIn("REQUIRES nvs_flash cjson freertos muse", weather_cmake)
+        self.assertIn('"hk_weather.c"', weather_cmake)
+        self.assertNotIn("muse_hk_transit", weather_cmake)
+
         main_cmake = _read(MAIN / "CMakeLists.txt")
         self.assertRegex(main_cmake, r"(?m)^\s*muse_hk_voice\s*$")
+        self.assertRegex(main_cmake, r"(?m)^\s*muse_hk_weather\s*$")
 
     def test_ble_secret_masking_and_wired_usb_gate(self) -> None:
         ble_h = _read(MUSE / "muse_ble.h")
         self.assertIn("typedef bool (*muse_ble_wired_cmd_fn)", ble_h)
         self.assertIn("void muse_ble_set_wired_cmd_hook(muse_ble_wired_cmd_fn fn);", ble_h)
+        self.assertIn("bool muse_ble_add_wired_cmd_hook(muse_ble_wired_cmd_fn fn);", ble_h)
 
         ble_c = _read(MUSE / "muse_ble.c")
         report_fn = _between(ble_c, "static void report(", "\n/* origin:")
@@ -83,11 +95,16 @@ class UpstreamHookContracts(unittest.TestCase):
         hook_slice = _between(ble_c, "static bool s_token_parts;", "\n/* Lines run one at a time")
         self.assertIn("s_wired_cmd_hook", hook_slice)
         self.assertIn("void muse_ble_set_wired_cmd_hook(", hook_slice)
+        self.assertIn("bool muse_ble_add_wired_cmd_hook(", hook_slice)
 
         run_fn = _between(ble_c, "static void run_command(", "\n/* Lines run one at a time")
         self.assertIn("bool wireless = origin != MUSE_LINE_WIRED;", run_fn)
         self.assertIn("!wireless && s_wired_cmd_hook && s_wired_cmd_hook(cmd, v, &res)", run_fn)
         self.assertIn('wireless && (!strcmp(cmd, "ui_lang") || !strncmp(cmd, "voice.", 6))', run_fn)
+        self.assertRegex(
+            run_fn,
+            r'wireless\s*&&\s*!strncmp\(cmd,\s*"weather\.",\s*8\)\)\s*\{\s*res\s*=\s*"error: wired USB only";',
+        )
         self.assertIn('"error: wired USB only"', run_fn)
 
     def test_settings_language_voice_page_guarded_and_localized(self) -> None:
@@ -142,8 +159,15 @@ class UpstreamHookContracts(unittest.TestCase):
         boot = _between(glue, "static void boot_task(", "\nstatic bool glue_console_command(")
         self.assertLess(boot.index("BIT_STORAGE"), boot.index("load_creds();"))
         self.assertLess(boot.index("load_creds();"), boot.index("hk_voice_init();"))
-        self.assertLess(boot.index("hk_voice_init();"), boot.index("muse_app_run(muse_board_get());"))
+        self.assertLess(boot.index("hk_voice_init();"), boot.index("hk_transit_init();"))
+        self.assertLess(boot.index("hk_transit_init();"), boot.index("hk_weather_init();"))
+        self.assertLess(boot.index("hk_weather_init();"), boot.index("muse_app_run(muse_board_get());"))
         self.assertIn("#if CONFIG_MUSE_HK_VOICE", boot)
+        self.assertRegex(boot, r"#if\s+CONFIG_MUSE_HK_WEATHER\s+hk_weather_init\(\);\s+#endif")
+
+        self.assertIn("void hk_weather_init(void);", _read(HK_WEATHER / "include" / "hk_weather.h"))
+        self.assertIn("bool muse_chat_add_local_query_hook(muse_chat_local_query_fn fn);", _read(MUSE / "muse_chat.h"))
+        self.assertIn("bool muse_chat_add_local_query_hook(muse_chat_local_query_fn fn)", _read(MUSE / "muse_chat_link.c"))
 
         hk_h = _read(HK / "include" / "hk_voice.h")
         self.assertIn("void hk_voice_init(void);", hk_h)
@@ -367,6 +391,13 @@ static bool fake_tts_start(const char *t) { (void)t; return true; }
 static size_t fake_tts_read(uint8_t *b, size_t n) { (void)b; (void)n; return 0; }
 static muse_tts_state_t fake_tts_state(void) { return MUSE_TTS_DONE; }
 static void fake_tts_cancel(void) {}
+static int g_local_query_calls = 0;
+static char g_last_local_query[128];
+static bool fake_local_query(const char *text) {
+    g_local_query_calls++;
+    strlcpy(g_last_local_query, text, sizeof(g_last_local_query));
+    return strstr(text, "天氣") != nullptr;
+}
 
 int main() {
     static const muse_stt_provider_t partial = { fake_enabled, fake_begin, nullptr, fake_finish,
@@ -459,8 +490,42 @@ int main() {
     dispatch_cmd(s_last_cmd);
     assert(s_ev_count == 1 && s_last_ev.type == MUSE_CHAT_EV_DONE && !s_local_busy.load());
     s_turn.phase = P_IDLE;
-
     free(s_turn.texts);
+    s_turn.texts = nullptr;
+
+    /* 10. muse_chat_add_local_query_hook intercepts matching STT utterances cleanly
+     *     without posting to VM while letting non-matching utterances pass through. */
+    assert(!muse_chat_add_local_query_hook(nullptr));
+    assert(muse_chat_add_local_query_hook(fake_local_query));
+    assert(muse_chat_add_local_query_hook(fake_local_query)); /* idempotent dedup */
+    muse_stt_set_provider(&full);
+    g_enabled = true;
+    g_local_query_calls = 0;
+    s_posts = 0; s_dones = 0; s_fails = 0;
+    s_mic_pos = 0; s_mic_len = 16000;
+    turn_begin(1);
+    s_turn.end_requested = true;
+    assert(record_ext_stt());
+    g_state = MUSE_STT_DONE;
+    strlcpy(g_text, "今日沙田天氣點樣", sizeof(g_text));
+    check_turn();
+    assert(g_local_query_calls == 1 && !strcmp(g_last_local_query, "今日沙田天氣點樣"));
+    assert(s_posts == 0 && s_dones == 1 && s_fails == 0);
+    assert(s_turn.chat_posted && !s_turn.ext_stt && s_turn.phase == P_IDLE);
+
+    s_mic_pos = 0; s_mic_len = 16000;
+    turn_begin(1);
+    s_turn.end_requested = true;
+    assert(record_ext_stt());
+    g_state = MUSE_STT_DONE;
+    strlcpy(g_text, "講個笑話", sizeof(g_text));
+    check_turn();
+    assert(g_local_query_calls == 2 && !strcmp(g_last_local_query, "講個笑話"));
+    assert(s_posts == 1 && !strcmp(s_last_post, "講個笑話") && s_dones == 1 && s_fails == 0);
+    assert(s_turn.phase == P_WAIT_REPLY && !s_turn.ext_stt);
+    turn_finish();
+    muse_stt_set_provider(nullptr);
+
     free(s_ext_stt_text);
     return 0;
 }
@@ -522,6 +587,7 @@ static int muse_settings_brightness_min(void) { return 10; }
 static void muse_settings_set_sleep_s(int v) { (void)v; }
 """ + ble_slice + r"""
 static int g_hook_calls = 0;
+static int g_extra_calls = 0;
 static bool fake_hook(const char *cmd, const char *val, const char **res_out) {
     if (!strcmp(cmd, "voice.stt_key") || !strcmp(cmd, "voice.tts_key") || !strcmp(cmd, "ui_lang")) {
         g_hook_calls++;
@@ -531,8 +597,19 @@ static bool fake_hook(const char *cmd, const char *val, const char **res_out) {
     }
     return false;
 }
+static bool fake_weather_hook(const char *cmd, const char *val, const char **res_out) {
+    if (!strncmp(cmd, "weather.", 8)) {
+        g_extra_calls++;
+        (void)val;
+        *res_out = "ok";
+        return true;
+    }
+    return false;
+}
 int main(void) {
     muse_ble_set_wired_cmd_hook(fake_hook);
+    assert(muse_ble_add_wired_cmd_hook(fake_weather_hook));
+    assert(muse_ble_add_wired_cmd_hook(fake_weather_hook)); /* idempotent dedup */
 
     char c1[] = "voice.stt_key=SUPER_SECRET_STT";
     run_command(c1, MUSE_LINE_WIRED);
@@ -550,6 +627,14 @@ int main(void) {
     char c4[] = "ui_lang=zh-HK";
     run_command(c4, MUSE_LINE_WIRELESS);
     assert(g_hook_calls == 2 && !strcmp(s_last, "ui_lang: error: wired USB only"));
+
+    char c5[] = "weather.district=sha_tin";
+    run_command(c5, MUSE_LINE_WIRED);
+    assert(g_extra_calls == 1 && !strcmp(s_last, "weather.district: ok"));
+
+    char c6[] = "weather.district=sha_tin";
+    run_command(c6, MUSE_LINE_WIRELESS);
+    assert(g_extra_calls == 1 && !strcmp(s_last, "weather.district: error: wired USB only"));
     return 0;
 }
 """

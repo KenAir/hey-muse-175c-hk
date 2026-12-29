@@ -75,6 +75,7 @@ jobs:
             tests.test_hk_stt_gemini \
             tests.test_hk_upstream_hooks \
             tests.test_hk_transit \
+            tests.test_hk_weather \
             tests.test_muse_lang_hk \
             tests.test_muse_lang \
             tests.test_web_flasher \
