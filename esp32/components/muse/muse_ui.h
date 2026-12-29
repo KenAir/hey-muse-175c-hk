@@ -22,7 +22,7 @@
 
 #include "esp_err.h"
 #include "sdkconfig.h"
-#if CONFIG_MUSE_HK_TRANSIT && !CONFIG_MUSE_UI_FREEINK
+#if (CONFIG_MUSE_HK_TRANSIT || CONFIG_MUSE_HK_WEATHER) && !CONFIG_MUSE_UI_FREEINK
 #include "lvgl.h"
 #endif
 
@@ -150,6 +150,15 @@ typedef struct {
 } muse_transit_ui_ops_t;
 
 void muse_ui_set_transit_ops(const muse_transit_ui_ops_t *ops);
+#endif
+#if CONFIG_MUSE_HK_WEATHER && !CONFIG_MUSE_UI_FREEINK
+typedef struct {
+    void (*build)(lv_obj_t *tile);
+    void (*set_visible)(bool visible);
+    bool (*in_subpage)(void);
+} muse_weather_ui_ops_t;
+
+void muse_ui_set_weather_ops(const muse_weather_ui_ops_t *ops);
 #endif
 /* The update card asks for its confirm press and is on show (muse_local_press_set_shown). Any task. */
 bool muse_ui_update_prompt_shown(void);

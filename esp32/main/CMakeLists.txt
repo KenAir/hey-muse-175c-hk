@@ -110,6 +110,7 @@ set(GADGET_REQUIRES
     muse
     muse_hk_voice
     muse_hk_transit
+    muse_hk_weather
     muse_gadget_ble
     muse_image_id
     # WebAssembly apps (CONFIG_MUSE_WASM_APPS); without them it builds nothing.

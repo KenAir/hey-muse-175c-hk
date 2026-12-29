@@ -191,6 +191,10 @@ bool muse_chat_reply_waiting(void);
  * session's decoder/speaker path without contacting the Muse VM. False if no
  * session/TTS provider is ready, text is empty, or a local phrase is queued. */
 bool muse_chat_speak_local(const char *text);
+/* Local voice-query interceptors invoked after external STT produces text,
+ * before posting to the Muse VM. Returning true handles the turn locally. */
+typedef bool (*muse_chat_local_query_fn)(const char *text);
+bool muse_chat_add_local_query_hook(muse_chat_local_query_fn fn);
 
 /*
  * The page of reply text holding what's being said after `played` frames of

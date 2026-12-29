@@ -1635,3 +1635,9 @@ bool muse_chat_speak_local(const char *text)
     (void)text;
     return false;
 }
+
+bool muse_chat_add_local_query_hook(muse_chat_local_query_fn fn)
+{
+    (void)fn;
+    return false;
+}

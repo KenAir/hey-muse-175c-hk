@@ -3549,6 +3549,26 @@ static bool has_reply_text(void)
 
 static std::atomic<const muse_stt_provider_t *> s_stt{nullptr};
 static char *s_ext_stt_text = nullptr;
+static std::atomic<muse_chat_local_query_fn> s_local_query_hooks[4];
+
+extern "C" bool muse_chat_add_local_query_hook(muse_chat_local_query_fn fn)
+{
+    if (!fn) {
+        return false;
+    }
+    for (size_t i = 0; i < 4; i++) {
+        if (s_local_query_hooks[i].load() == fn) {
+            return true;
+        }
+    }
+    for (size_t i = 0; i < 4; i++) {
+        muse_chat_local_query_fn expected = nullptr;
+        if (s_local_query_hooks[i].compare_exchange_strong(expected, fn)) {
+            return true;
+        }
+    }
+    return false;
+}
 
 static const muse_stt_provider_t *ext_stt_provider(void)
 {
@@ -3607,6 +3627,14 @@ static void poll_ext_stt(int64_t t)
             return;
         }
 #endif
+        for (size_t i = 0; i < 4; i++) {
+            muse_chat_local_query_fn hook = s_local_query_hooks[i].load();
+            if (hook && hook(s_ext_stt_text)) {
+                s_turn.chat_posted = true;
+                turn_done(true);
+                return;
+            }
+        }
         mark(M_SENT);
         post_chat(s_ext_stt_text);
         return;

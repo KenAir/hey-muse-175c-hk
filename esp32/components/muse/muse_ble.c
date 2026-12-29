@@ -401,10 +401,12 @@ static void run_command(char *cmd, muse_line_origin_t origin)
     } else if (!wireless && s_wired_cmd_hook && s_wired_cmd_hook(cmd, v, &res)) {
         /* wired USB extension commands (e.g. ui_lang, voice.*) */
     } else if (!wireless && dispatch_extra_wired_hooks(cmd, v, &res)) {
-        /* additional wired USB extension commands (e.g. transit.*) */
+        /* additional wired USB extension commands (e.g. transit.*, weather.*) */
     } else if (wireless && (!strcmp(cmd, "ui_lang") || !strncmp(cmd, "voice.", 6))) {
         res = "error: wired USB only";
     } else if (wireless && !strncmp(cmd, "transit.", 8)) {
+        res = "error: wired USB only";
+    } else if (wireless && !strncmp(cmd, "weather.", 8)) {
         res = "error: wired USB only";
     } else {
         res = "error: unknown command or bad value";

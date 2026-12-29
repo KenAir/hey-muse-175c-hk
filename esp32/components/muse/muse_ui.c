@@ -211,12 +211,21 @@ static bool s_note_listening;   /* a toggled note is recording: keep its face up
 static volatile bool s_face_active = true;
 static lv_obj_t *s_face;
 #if CONFIG_MUSE_HK_TRANSIT
-static lv_obj_t *s_transit;    /* HK real-time transit page, between home and Settings */
+static lv_obj_t *s_transit;    /* HK real-time transit page, left of home */
 static const muse_transit_ui_ops_t *s_transit_ops;
 
 void muse_ui_set_transit_ops(const muse_transit_ui_ops_t *ops)
 {
     s_transit_ops = ops;
+}
+#endif
+#if CONFIG_MUSE_HK_WEATHER
+static lv_obj_t *s_weather;    /* HK weather radar page, between home and Settings */
+static const muse_weather_ui_ops_t *s_weather_ops;
+
+void muse_ui_set_weather_ops(const muse_weather_ui_ops_t *ops)
+{
+    s_weather_ops = ops;
 }
 #endif
 
@@ -243,6 +252,11 @@ static void tile_changed_cb(lv_event_t *e)
 #if CONFIG_MUSE_HK_TRANSIT
     if (s_transit && s_transit_ops && s_transit_ops->set_visible) {
         s_transit_ops->set_visible(active == s_transit);
+    }
+#endif
+#if CONFIG_MUSE_HK_WEATHER
+    if (s_weather && s_weather_ops && s_weather_ops->set_visible) {
+        s_weather_ops->set_visible(active == s_weather);
     }
 #endif
 }
@@ -281,9 +295,9 @@ bool muse_ui_volume_swiping(void)
 static lv_obj_t *s_settings;
 static lv_obj_t *s_status;     /* the Status page, one swipe right of the home */
 /* Page dots, at most: the latest reply (CONFIG_MUSE_LATEST_REPLY), Status
- * (the v1.0 home), the face or home, HK Transit (CONFIG_MUSE_HK_TRANSIT),
- * Settings; s_ndots of them are made. */
-#define PAGE_DOTS 5
+ * (the v1.0 home), HK Transit (CONFIG_MUSE_HK_TRANSIT), the face or home,
+ * HK Weather (CONFIG_MUSE_HK_WEATHER), Settings; s_ndots of them are made. */
+#define PAGE_DOTS 6
 static lv_obj_t *s_dots[PAGE_DOTS];
 static int s_ndots;
 /* The v1.0 home: the reference layout on every full-layout touch
@@ -2832,6 +2846,13 @@ static void build_screen(void)
             s_status = lv_tileview_add_tile(s_tv, col, 0, col == 0 ? LV_DIR_RIGHT : LV_DIR_HOR);
             col++;
         }
+#if CONFIG_MUSE_HK_TRANSIT
+        if (s_transit_ops && s_transit_ops->build) {
+            s_transit = lv_tileview_add_tile(s_tv, col, 0, col == 0 ? LV_DIR_RIGHT : LV_DIR_HOR);
+            left_pages = true;
+            col++;
+        }
+#endif
         s_face = lv_tileview_add_tile(s_tv, col, 0, col == 0 ? LV_DIR_RIGHT : LV_DIR_HOR);
         col++;
         if (s_status) {
@@ -2846,9 +2867,9 @@ static void build_screen(void)
          * shows as a different-coloured square around the character. */
         muse_theme_set_style_bg_color(s_face, lv_color_black(), 0);
         lv_obj_set_style_bg_opa(s_face, LV_OPA_COVER, 0);
-#if CONFIG_MUSE_HK_TRANSIT
-        if (s_transit_ops && s_transit_ops->build) {
-            s_transit = lv_tileview_add_tile(s_tv, col, 0, LV_DIR_HOR);
+#if CONFIG_MUSE_HK_WEATHER
+        if (s_weather_ops && s_weather_ops->build) {
+            s_weather = lv_tileview_add_tile(s_tv, col, 0, LV_DIR_HOR);
             col++;
         }
 #endif
@@ -3738,7 +3759,12 @@ static void build_overlays(void)
 #else
     const int transit = 0;
 #endif
-    s_ndots = s_tv ? latest + (s_home ? 3 : 2) + transit : 0;
+#if CONFIG_MUSE_HK_WEATHER
+    const int weather = s_weather ? 1 : 0;
+#else
+    const int weather = 0;
+#endif
+    s_ndots = s_tv ? latest + (s_home ? 3 : 2) + transit + weather : 0;
     muse_home_geom_t dg;
     muse_home_geom(s_w, s_h, muse_board->round, muse_board->corner_px, &dg);
     for (int i = 0; i < s_ndots; i++) {
@@ -4090,33 +4116,69 @@ static void update_chrome(float now)
         transit_sub = (s_transit && active == s_transit && s_transit_ops &&
                        s_transit_ops->in_subpage && s_transit_ops->in_subpage());
 #endif
-        s_swipe_enabled = (!page || !subpage) && !transit_sub && !muse_home_holding() && !call && !locked;
-        update_tileview_swipe();   /* nor while the screen mic, a volume swipe or a toggled note holds it */
-#if CONFIG_MUSE_HK_TRANSIT
-        int t_off = s_transit ? 1 : 0;
-        int dot = page ? s_ndots - 1
-                : (s_transit && active == s_transit) ? s_ndots - 2
-                : active == s_face ? s_ndots - 2 - t_off
-                : (s_status && active == s_status) ? s_ndots - 3 - t_off : 0;
-#else
-        int dot = page ? s_ndots - 1 : active == s_face ? s_ndots - 2 : active == s_status ? s_ndots - 3 : 0;
+        bool weather_sub = false;
+#if CONFIG_MUSE_HK_WEATHER
+        weather_sub = (s_weather && active == s_weather && s_weather_ops &&
+                       s_weather_ops->in_subpage && s_weather_ops->in_subpage());
 #endif
+        s_swipe_enabled = (!page || !subpage) && !transit_sub && !weather_sub && !muse_home_holding() && !call && !locked;
+        update_tileview_swipe();   /* nor while the screen mic, a volume swipe or a toggled note holds it */
+        int dot = 0, idx = 0;
+#if CONFIG_MUSE_LATEST_REPLY
+        if (active == muse_latest_reply_tile()) {
+            dot = idx;
+        }
+        idx++;
+#endif
+        if (s_status) {
+            if (active == s_status) {
+                dot = idx;
+            }
+            idx++;
+        }
+#if CONFIG_MUSE_HK_TRANSIT
+        if (s_transit) {
+            if (active == s_transit) {
+                dot = idx;
+            }
+            idx++;
+        }
+#endif
+        if (active == s_face) {
+            dot = idx;
+        }
+        idx++;
+#if CONFIG_MUSE_HK_WEATHER
+        if (s_weather) {
+            if (active == s_weather) {
+                dot = idx;
+            }
+            idx++;
+        }
+#endif
+        if (active == s_settings) {
+            dot = idx;
+        }
         bool bench = muse_home_bench_shown();   /* the "Bench" mark takes their place */
-        int shown = (dot << 4) | ((page && subpage) ? 1 : 0) | (locked ? 2 : 0) | (bench ? 4 : 0) | (transit_sub ? 8 : 0);
+        bool ext_sub = transit_sub || weather_sub;
+        int shown = (dot << 4) | ((page && subpage) ? 1 : 0) | (locked ? 2 : 0) | (bench ? 4 : 0) | (ext_sub ? 8 : 0);
         if (shown != s_shown_page) {
             for (int i = 0; i < s_ndots; i++) {
                 muse_theme_set_style_bg_color(s_dots[i], lv_color_hex(i == dot ? COLOR_DOT_ON : COLOR_DOT_OFF), 0);
                 /* None on the Settings list either (the cards
                  * run to the bottom), nor on the locked face (its lock glyph
                  * takes their place, muse_home.c), nor while "Bench" shows. */
-                lv_obj_set_flag(s_dots[i], LV_OBJ_FLAG_HIDDEN, (page && (subpage || s_home)) || locked || bench || transit_sub);
+                lv_obj_set_flag(s_dots[i], LV_OBJ_FLAG_HIDDEN, (page && (subpage || s_home)) || locked || bench || ext_sub);
             }
             s_shown_page = shown;
         }
-        int face_x = lv_obj_get_x(s_face), scroll_x = lv_obj_get_scroll_x(s_tv);
-        muse_settings_ui_tick(scroll_x > face_x);
-        if (s_home && s_status && scroll_x < face_x && scroll_x > lv_obj_get_x(s_status) - s_w) {
-            muse_status_tick();
+        int scroll_x = lv_obj_get_scroll_x(s_tv);
+        muse_settings_ui_tick(scroll_x > lv_obj_get_x(s_settings) - s_w);
+        if (s_home && s_status) {
+            int status_x = lv_obj_get_x(s_status);
+            if (scroll_x > status_x - s_w && scroll_x < status_x + s_w) {
+                muse_status_tick();
+            }
         }
         /* The menu (and Status) close to the home after 30 s untouched;
          * the latest reply is a page to read, not a menu: it stays. */
@@ -4126,6 +4188,11 @@ static void update_chrome(float now)
 #endif
 #if CONFIG_MUSE_HK_TRANSIT
         if (s_transit && active == s_transit) {
+            reading = true;
+        }
+#endif
+#if CONFIG_MUSE_HK_WEATHER
+        if (s_weather && active == s_weather) {
             reading = true;
         }
 #endif
@@ -5056,6 +5123,14 @@ void muse_ui_page_name(char *buf, size_t n)
     } else if (lv_tileview_get_tile_active(s_tv) == muse_latest_reply_tile()) {
         strlcpy(buf, "latest_reply", n);
 #endif
+#if CONFIG_MUSE_HK_TRANSIT
+    } else if (s_transit && lv_tileview_get_tile_active(s_tv) == s_transit) {
+        strlcpy(buf, "transit", n);
+#endif
+#if CONFIG_MUSE_HK_WEATHER
+    } else if (s_weather && lv_tileview_get_tile_active(s_tv) == s_weather) {
+        strlcpy(buf, "weather", n);
+#endif
     } else if (lv_tileview_get_tile_active(s_tv) != s_settings) {
         strlcpy(buf, "face", n);
     } else if (muse_settings_ui_in_subpage()) {
@@ -5674,6 +5749,11 @@ esp_err_t muse_ui_start(void)
         s_transit_ops->build(s_transit);
     }
 #endif
+#if CONFIG_MUSE_HK_WEATHER
+    if (s_weather && s_weather_ops && s_weather_ops->build) {
+        s_weather_ops->build(s_weather);
+    }
+#endif
     build_overlays();
     s_frame_timer = lv_timer_create(frame_tick, muse_board->frame_ms, NULL);
     lv_timer_create(mode_watch, MODE_WATCH_MS, NULL);
@@ -5711,9 +5791,10 @@ void muse_ui_goto(const char *page)
 #if CONFIG_MUSE_HK_TRANSIT
     } else if (!strcmp(page, "transit") && s_transit) {
         lv_tileview_set_tile(s_tv, s_transit, LV_ANIM_OFF);
-        if (s_transit_ops && s_transit_ops->set_visible) {
-            s_transit_ops->set_visible(true);
-        }
+#endif
+#if CONFIG_MUSE_HK_WEATHER
+    } else if (!strcmp(page, "weather") && s_weather) {
+        lv_tileview_set_tile(s_tv, s_weather, LV_ANIM_OFF);
 #endif
     } else if (!strncmp(page, "settings", 8)) {
         lv_tileview_set_tile(s_tv, s_settings, LV_ANIM_OFF);
@@ -5724,6 +5805,18 @@ void muse_ui_goto(const char *page)
     } else {
         lv_tileview_set_tile(s_tv, s_face, LV_ANIM_OFF);
     }
+    lv_obj_t *active = lv_tileview_get_tile_active(s_tv);
+    s_face_active = (active == s_face);
+#if CONFIG_MUSE_HK_TRANSIT
+    if (s_transit && s_transit_ops && s_transit_ops->set_visible) {
+        s_transit_ops->set_visible(active == s_transit);
+    }
+#endif
+#if CONFIG_MUSE_HK_WEATHER
+    if (s_weather && s_weather_ops && s_weather_ops->set_visible) {
+        s_weather_ops->set_visible(active == s_weather);
+    }
+#endif
     s_shown_page = -1;
     s_next_settings_tick = 0;
 }

@@ -84,6 +84,9 @@
 #if CONFIG_MUSE_HK_TRANSIT
 #include "hk_transit.h"
 #endif
+#if CONFIG_MUSE_HK_WEATHER
+#include "hk_weather.h"
+#endif
 #if CONFIG_MUSE_REALTIME_VOICE
 #include "muse_voice_call.h"
 #endif
@@ -934,6 +937,9 @@ static void boot_task(void *arg) {
 #endif
 #if CONFIG_MUSE_HK_TRANSIT
     hk_transit_init();
+#endif
+#if CONFIG_MUSE_HK_WEATHER
+    hk_weather_init();
 #endif
     muse_app_run(muse_board_get());
 #if CONFIG_CAPABILITIES_REGISTRY
