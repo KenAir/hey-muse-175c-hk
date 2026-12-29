@@ -165,10 +165,10 @@ static char *status_json_alloc(uint8_t district_idx,
 
     if (ok) {
         if (snap->srs.valid && snap->srs.set_min >= 0 && snap->srs.set_min < 24 * 60) {
-            char sunset_buf[8];
-            int hh = (int)(snap->srs.set_min / 60);
-            int mm = (int)(snap->srs.set_min % 60);
-            snprintf(sunset_buf, sizeof(sunset_buf), "%02d:%02d", hh, mm);
+            char sunset_buf[16];
+            unsigned hh = (unsigned)snap->srs.set_min / 60u;
+            unsigned mm = (unsigned)snap->srs.set_min % 60u;
+            snprintf(sunset_buf, sizeof(sunset_buf), "%02u:%02u", hh, mm);
             ok = (cJSON_AddStringToObject(root, "sunset", sunset_buf) != NULL);
         } else {
             ok = (cJSON_AddNullToObject(root, "sunset") != NULL);

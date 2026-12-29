@@ -179,7 +179,7 @@ static void format_hhmm(int16_t min_of_day, char *out, size_t cap)
         snprintf(out, cap, "--:--");
         return;
     }
-    snprintf(out, cap, "%02d:%02d", (int)(min_of_day / 60), (int)(min_of_day % 60));
+    snprintf(out, cap, "%02u:%02u", (unsigned)min_of_day / 60u, (unsigned)min_of_day % 60u);
 }
 
 static void style_clear_box(lv_obj_t *obj)
@@ -407,9 +407,9 @@ static void render_main(void)
     } else if (sun.phase == HK_SUNSET_UNAVAILABLE) {
         lv_label_set_text(s_sunset_lbl, zh ? "暫無日落資料" : "No sunset data");
     } else if (s_show_srs_detail) {
-        char t_rise[8];
-        char t_tran[8];
-        char t_set[8];
+        char t_rise[16];
+        char t_tran[16];
+        char t_set[16];
         format_hhmm(sun.rise_min, t_rise, sizeof(t_rise));
         format_hhmm(sun.transit_min, t_tran, sizeof(t_tran));
         format_hhmm(sun.set_min, t_set, sizeof(t_set));
@@ -427,7 +427,7 @@ static void render_main(void)
         sun_text_col = COL_GOLD;
         lv_label_set_text(s_sunset_lbl, buf);
     } else if (sun.phase == HK_SUNSET_COUNTDOWN) {
-        char t_set[8];
+        char t_set[16];
         format_hhmm(sun.set_min, t_set, sizeof(t_set));
         int h = sun.mins_remaining / 60;
         int m = sun.mins_remaining % 60;
@@ -443,7 +443,7 @@ static void render_main(void)
         sun_text_col = COL_TEXT;
         lv_label_set_text(s_sunset_lbl, buf);
     } else {
-        char t_next[8];
+        char t_next[16];
         format_hhmm(sun.next_rise_min, t_next, sizeof(t_next));
         snprintf(buf, sizeof(buf), zh ? "明日日出 %s" : "Next sunrise %s", t_next);
         sun_text_col = COL_DIM_LIGHT;
@@ -558,7 +558,7 @@ static void render_picker(void)
     }
 
     if (total_pages > 1u) {
-        char pbuf[16];
+        char pbuf[24];
         snprintf(pbuf, sizeof(pbuf), "%u/%u",
                  (unsigned)(s_picker_page + 1u), (unsigned)total_pages);
         lv_label_set_text(s_prev_lbl, zh ? LV_SYMBOL_LEFT " 上頁" : LV_SYMBOL_LEFT " Prev");

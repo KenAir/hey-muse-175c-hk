@@ -433,7 +433,7 @@ static void do_refresh(bool force)
     }
 
     if (need_srs_today) {
-        char url[144];
+        char url[160];
         snprintf(url, sizeof(url),
                  "https://data.weather.gov.hk/weatherAPI/opendata/opendata.php"
                  "?dataType=SRS&year=%u&month=%u&day=%u&rformat=json",
@@ -458,7 +458,7 @@ static void do_refresh(bool force)
     }
 
     if (srs_needs_tomorrow(&s_work->srs, tmr_ok, today_ymd, now_min, tmr_ymd)) {
-        char url[144];
+        char url[160];
         snprintf(url, sizeof(url),
                  "https://data.weather.gov.hk/weatherAPI/opendata/opendata.php"
                  "?dataType=SRS&year=%u&month=%u&day=%u&rformat=json",
