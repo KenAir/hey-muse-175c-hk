@@ -742,7 +742,8 @@ void hk_weather_compute_sunset(const hk_weather_srs_t *srs,
     out->rise_min = srs->rise_min;
     out->transit_min = srs->transit_min;
     out->set_min = srs->set_min;
-    if (srs->has_next_rise && srs->next_rise_min >= 0 && srs->next_rise_min < 1440) {
+    if (srs->has_next_rise && srs->next_yyyymmdd > srs->yyyymmdd &&
+        srs->next_rise_min >= 0 && srs->next_rise_min < 1440) {
         out->next_rise_min = srs->next_rise_min;
     } else {
         out->next_rise_min = srs->rise_min;
@@ -806,73 +807,88 @@ size_t hk_weather_format_speech(const hk_weather_snapshot_t *snap,
     const char *dist_name = (info && info->name_zh) ? info->name_zh : "香港";
     size_t pos = 0;
 
+    bool ok = true;
     uint8_t warn_count = snap->warning_count;
     if (warn_count > HK_WEATHER_MAX_WARNINGS) {
         warn_count = HK_WEATHER_MAX_WARNINGS;
     }
     if (warn_count > 0) {
-        append_utf8_trunc(out, eff_cap, &pos, "注意，而家生效緊");
+        ok = append_utf8_trunc(out, eff_cap, &pos, "注意，而家生效緊");
         uint8_t shown = 0;
-        for (uint8_t i = 0; i < warn_count && shown < 2u; i++) {
+        for (uint8_t i = 0; ok && i < warn_count && shown < 2u; i++) {
             const hk_weather_warning_t *w = &snap->warnings[i];
             const char *label = (w->label_zh[0] != '\0') ? w->label_zh : w->code;
             if (label[0] == '\0') {
                 continue;
             }
             if (shown > 0) {
-                append_utf8_trunc(out, eff_cap, &pos, "、");
+                ok = append_utf8_trunc(out, eff_cap, &pos, "、");
             }
-            append_utf8_trunc(out, eff_cap, &pos, label);
+            if (ok) {
+                ok = append_utf8_trunc(out, eff_cap, &pos, label);
+            }
             shown++;
         }
-        append_utf8_trunc(out, eff_cap, &pos, "。");
+        if (ok) {
+            ok = append_utf8_trunc(out, eff_cap, &pos, "。");
+        }
     }
 
-    append_utf8_trunc(out, eff_cap, &pos, dist_name);
-    append_utf8_trunc(out, eff_cap, &pos, "而家");
-    append_utf8_trunc(out, eff_cap, &pos, hk_weather_db_icon_label(snap->icon, true));
+    if (ok) {
+        ok = append_utf8_trunc(out, eff_cap, &pos, dist_name);
+    }
+    if (ok) {
+        ok = append_utf8_trunc(out, eff_cap, &pos, "而家");
+    }
+    if (ok) {
+        ok = append_utf8_trunc(out, eff_cap, &pos, hk_weather_db_icon_label(snap->icon, true));
+    }
 
     char num[96];
     int16_t temp_c = 0;
-    if (hk_weather_get_district_temp(snap, district_idx, &temp_c)) {
+    if (ok && hk_weather_get_district_temp(snap, district_idx, &temp_c)) {
         snprintf(num, sizeof(num), "%d度", (int)temp_c);
-        append_utf8_trunc(out, eff_cap, &pos, num);
+        ok = append_utf8_trunc(out, eff_cap, &pos, num);
     }
-    if (snap->has_humidity) {
+    if (ok && snap->has_humidity) {
         snprintf(num, sizeof(num), "，濕度百分之%d", (int)snap->humidity_pct);
-        append_utf8_trunc(out, eff_cap, &pos, num);
+        ok = append_utf8_trunc(out, eff_cap, &pos, num);
     }
-    if (snap->has_uv && snap->uv_index > 0) {
+    if (ok && snap->has_uv && snap->uv_index > 0) {
         snprintf(num, sizeof(num), "，紫外線%d", (int)snap->uv_index);
-        append_utf8_trunc(out, eff_cap, &pos, num);
+        ok = append_utf8_trunc(out, eff_cap, &pos, num);
     }
-    append_utf8_trunc(out, eff_cap, &pos, "。");
+    if (ok) {
+        ok = append_utf8_trunc(out, eff_cap, &pos, "。");
+    }
 
     int16_t rain_mm = snap->districts[district_idx].has_rain
         ? snap->districts[district_idx].rain_mm
         : 0;
     bool high_psr = (snap->has_fnd && snap->forecast_count > 0 &&
                      snap->forecast[0].valid && snap->forecast[0].psr_level >= 3);
-    if (rain_mm >= 1) {
+    if (ok && rain_mm >= 1) {
         snprintf(num, sizeof(num), "過去一小時有%d毫米雨，記得帶遮。", (int)rain_mm);
-        append_utf8_trunc(out, eff_cap, &pos, num);
-    } else if (high_psr) {
-        append_utf8_trunc(out, eff_cap, &pos, "聽日降雨機會較高，記得帶遮。");
+        ok = append_utf8_trunc(out, eff_cap, &pos, num);
+    } else if (ok && high_psr) {
+        ok = append_utf8_trunc(out, eff_cap, &pos, "聽日降雨機會較高，記得帶遮。");
     }
 
-    hk_weather_sunset_state_t sun;
-    hk_weather_compute_sunset(&snap->srs, now_yyyymmdd, now_min_of_day, &sun);
-    if (sun.phase == HK_SUNSET_GOLDEN_HOUR) {
-        snprintf(num, sizeof(num), "距離日落仲有%d分鐘，係黃金時刻。", (int)sun.mins_remaining);
-        append_utf8_trunc(out, eff_cap, &pos, num);
-    } else if (sun.phase == HK_SUNSET_COUNTDOWN && sun.set_min >= 0 && sun.set_min < 1440) {
-        snprintf(num, sizeof(num), "今日%02d:%02d日落。",
-                 (int)(sun.set_min / 60), (int)(sun.set_min % 60));
-        append_utf8_trunc(out, eff_cap, &pos, num);
-    } else if (sun.phase == HK_SUNSET_AFTER_SET && sun.next_rise_min >= 0 && sun.next_rise_min < 1440) {
-        snprintf(num, sizeof(num), "聽日%02d:%02d日出。",
-                 (int)(sun.next_rise_min / 60), (int)(sun.next_rise_min % 60));
-        append_utf8_trunc(out, eff_cap, &pos, num);
+    if (ok) {
+        hk_weather_sunset_state_t sun;
+        hk_weather_compute_sunset(&snap->srs, now_yyyymmdd, now_min_of_day, &sun);
+        if (sun.phase == HK_SUNSET_GOLDEN_HOUR) {
+            snprintf(num, sizeof(num), "距離日落仲有%d分鐘，係黃金時刻。", (int)sun.mins_remaining);
+            (void)append_utf8_trunc(out, eff_cap, &pos, num);
+        } else if (sun.phase == HK_SUNSET_COUNTDOWN && sun.set_min >= 0 && sun.set_min < 1440) {
+            snprintf(num, sizeof(num), "今日%02d:%02d日落。",
+                     (int)(sun.set_min / 60), (int)(sun.set_min % 60));
+            (void)append_utf8_trunc(out, eff_cap, &pos, num);
+        } else if (sun.phase == HK_SUNSET_AFTER_SET && sun.next_rise_min >= 0 && sun.next_rise_min < 1440) {
+            snprintf(num, sizeof(num), "聽日%02d:%02d日出。",
+                     (int)(sun.next_rise_min / 60), (int)(sun.next_rise_min % 60));
+            (void)append_utf8_trunc(out, eff_cap, &pos, num);
+        }
     }
 
     return pos;
@@ -953,6 +969,41 @@ static size_t district_match_score(const char *heard, const hk_weather_district_
     return best;
 }
 
+static bool has_day_prefix_before(const char *hay, const char *pos)
+{
+    static const char *const k_day_prefixes[] = {
+        "今", "聽", "尋", "昨", "前", "後", "呢",
+    };
+    size_t offset = (size_t)(pos - hay);
+    for (size_t i = 0; i < sizeof(k_day_prefixes) / sizeof(k_day_prefixes[0]); i++) {
+        size_t plen = strlen(k_day_prefixes[i]);
+        if (offset >= plen && memcmp(pos - plen, k_day_prefixes[i], plen) == 0) {
+            return true;
+        }
+    }
+    return false;
+}
+
+static bool has_genuine_sunset_zh(const char *hay)
+{
+    static const char *const k_other[] = {
+        "日出", "黃昏", "黃金時刻", "魔幻時刻",
+    };
+    if (matches_any_phrase(hay, k_other, sizeof(k_other) / sizeof(k_other[0]), NULL, 0)) {
+        return true;
+    }
+    const char *needle = "日落";
+    size_t nlen = strlen(needle);
+    const char *p = hay;
+    while ((p = strstr(p, needle)) != NULL) {
+        if (!has_day_prefix_before(hay, p)) {
+            return true;
+        }
+        p += nlen;
+    }
+    return false;
+}
+
 void hk_weather_match_voice_query(const char *heard_utf8,
                                   hk_weather_voice_query_t *out)
 {
@@ -965,15 +1016,21 @@ void hk_weather_match_voice_query(const char *heard_utf8,
         return;
     }
 
-    static const char *const k_sunset_zh[] = {
-        "日落", "日出", "黃昏", "黃金時刻", "魔幻時刻",
+    static const char *const k_transit_zh[] = {
+        "巴士", "港鐵", "地鐵", "幾時到", "班車",
     };
+    if (matches_any_phrase(heard_utf8,
+                           k_transit_zh, sizeof(k_transit_zh) / sizeof(k_transit_zh[0]),
+                           NULL, 0)) {
+        return;
+    }
+
     static const char *const k_sunset_en[] = {
         "sunset", "sunrise", "golden hour", "magic hour",
     };
     static const char *const k_weather_zh[] = {
         "天氣", "天色", "幾多度", "幾度", "溫度", "氣溫",
-        "落雨", "落唔落雨", "有冇雨", "帶遮", "雨傘", "雨量",
+        "落雨", "落大雨", "落微雨", "落唔落雨", "有冇雨", "帶遮", "雨傘", "雨量",
         "濕度", "紫外線", "風球", "警告", "黑雨", "紅雨", "黃雨",
         "雷暴", "酷熱", "寒冷", "好唔好天", "熱唔熱", "凍唔凍",
     };
@@ -981,8 +1038,9 @@ void hk_weather_match_voice_query(const char *heard_utf8,
         "weather", "temp", "rain", "umbrella", "humidity", "uv", "typhoon",
     };
 
-    bool has_sunset = matches_any_phrase(heard_utf8,
-                                         k_sunset_zh, sizeof(k_sunset_zh) / sizeof(k_sunset_zh[0]),
+    bool has_sunset = has_genuine_sunset_zh(heard_utf8) ||
+                      matches_any_phrase(heard_utf8,
+                                         NULL, 0,
                                          k_sunset_en, sizeof(k_sunset_en) / sizeof(k_sunset_en[0]));
     bool has_weather = matches_any_phrase(heard_utf8,
                                           k_weather_zh, sizeof(k_weather_zh) / sizeof(k_weather_zh[0]),

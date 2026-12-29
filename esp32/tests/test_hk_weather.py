@@ -350,6 +350,14 @@ static void test_parse_srs_and_golden_hour(void)
     hk_weather_compute_sunset(&srs, 20261229u, 1069, &st);
     assert(st.phase == HK_SUNSET_AFTER_SET && st.next_rise_min == 423);
 
+    /* Stale next_yyyymmdd <= srs.yyyymmdd must fall back to rise_min. */
+    srs.next_yyyymmdd = 20261229u;
+    hk_weather_compute_sunset(&srs, 20261229u, 1069, &st);
+    assert(st.phase == HK_SUNSET_AFTER_SET && st.next_rise_min == 422);
+    srs.next_yyyymmdd = 20261228u;
+    hk_weather_compute_sunset(&srs, 20261229u, 1069, &st);
+    assert(st.phase == HK_SUNSET_AFTER_SET && st.next_rise_min == 422);
+
     hk_weather_compute_sunset(&srs, 20261230u, 960, &st);
     assert(st.phase == HK_SUNSET_UNAVAILABLE);
 }
@@ -454,11 +462,12 @@ static void test_speech_and_voice_query(void)
     assert(n <= 320 && is_valid_utf8(speech));
     assert(strstr(speech, "帶遮") != NULL);
 
-    /* Small buffer truncation must remain valid UTF-8. */
+    /* Small buffer truncation must remain valid UTF-8 and stop before trailing ASCII fragments. */
     char tiny[20];
     size_t tn = hk_weather_format_speech(&snap, 4, 20261229u, 1044, tiny, sizeof(tiny));
     assert(tn == strlen(tiny) && tn < sizeof(tiny));
     assert(is_valid_utf8(tiny));
+    assert(strcmp(tiny, "油尖旺而家驟") == 0);
 
     /* Voice query matcher. */
     hk_weather_voice_query_t q;
@@ -474,10 +483,39 @@ static void test_speech_and_voice_query(void)
     hk_weather_match_voice_query("今日幾點日落", &q);
     assert(q.matched && q.district_idx == -1 && q.ask_sunset_only);
 
+    /* Cantonese day-prefix + 落 collision regressions. */
+    hk_weather_match_voice_query("今日落街食飯", &q);
+    assert(!q.matched);
+
+    hk_weather_match_voice_query("聽日落去尖沙咀", &q);
+    assert(!q.matched);
+
+    hk_weather_match_voice_query("聽日落大雨", &q);
+    assert(q.matched && !q.ask_sunset_only);
+
+    hk_weather_match_voice_query("今日落微雨", &q);
+    assert(q.matched && !q.ask_sunset_only);
+
+    hk_weather_match_voice_query("今日落完雨幾點日落", &q);
+    assert(q.matched);
+
+    /* Transit negative guards (including mixed weather + transit utterances). */
     hk_weather_match_voice_query("268X 幾時到", &q);
     assert(!q.matched);
 
     hk_weather_match_voice_query("港鐵去旺角", &q);
+    assert(!q.matched);
+
+    hk_weather_match_voice_query("落雨巴士幾時到", &q);
+    assert(!q.matched);
+
+    hk_weather_match_voice_query("黑雨港鐵有冇開", &q);
+    assert(!q.matched);
+
+    hk_weather_match_voice_query("黃昏班車幾時到", &q);
+    assert(!q.matched);
+
+    hk_weather_match_voice_query("落雨地鐵幾時到", &q);
     assert(!q.matched);
 }
 
