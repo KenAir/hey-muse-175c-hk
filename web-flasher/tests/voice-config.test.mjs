@@ -220,12 +220,12 @@ test("parseVoiceStatus parses minimal and full @voice lines and ignores other li
 
   const minimax = parseVoiceStatus(
     '@voice {"ui_lang":"zh_hk","stt":"muse","stt_key_set":false,"tts":"minimax","tts_key_set":true,'
-    + '"tts_model":"speech-2.8-turbo","tts_voice":"Cantonese_ProfessionalHost (F)","tts_speed":105,"tts_pitch":-4,"tts_tone":"gentle"}',
+    + '"tts_model":"speech-2.8-turbo","tts_voice":"Cantonese_ProfessionalHost（F)","tts_speed":105,"tts_pitch":-4,"tts_tone":"gentle"}',
   );
   assert.equal(minimax.tts, "minimax");
   assert.equal(minimax.tts_key_set, true);
   assert.equal(minimax.tts_model, "speech-2.8-turbo");
-  assert.equal(minimax.tts_voice, "Cantonese_ProfessionalHost (F)");
+  assert.equal(minimax.tts_voice, "Cantonese_ProfessionalHost（F)");
   assert.equal(minimax.tts_pitch, -4);
   assert.equal(minimax.tts_tone, "gentle");
 });
@@ -459,7 +459,7 @@ test("buildVoiceCommands emits mode-scoped ordered lines and preserves saved fie
       tts: "minimax",
       ttsKey: longKey350,
       ttsModel: MINIMAX_DEFAULT_MODEL,
-      ttsVoice: "Cantonese_ProfessionalHost (F)",
+      ttsVoice: "Cantonese_ProfessionalHost（F)",
       ttsSpeed: 105,
       ttsPitch: -3,
       ttsTone: "cheerful",
@@ -472,7 +472,7 @@ test("buildVoiceCommands emits mode-scoped ordered lines and preserves saved fie
       ">voice.tts=minimax",
       `>voice.tts_key=${longKey350}`,
       ">voice.tts_model=speech-2.8-turbo",
-      ">voice.tts_voice=Cantonese_ProfessionalHost (F)",
+      ">voice.tts_voice=Cantonese_ProfessionalHost（F)",
       ">voice.tts_speed=105",
       ">voice.tts_pitch=-3",
       ">voice.tts_tone=cheerful",
@@ -483,7 +483,7 @@ test("buildVoiceCommands emits mode-scoped ordered lines and preserves saved fie
   assert.equal(validateKeySafe("k".repeat(512)), true);
   assert.equal(validateKeySafe("k".repeat(513)), false);
   assert.throws(() => buildVoiceCommands({ uiLang: "zh_hk", stt: "muse", tts: "minimax", ttsKey: "k".repeat(513) }));
-  assert.equal(validateTokenSafe("Cantonese_ProfessionalHost (M)", 96), true);
+  assert.equal(validateTokenSafe("Cantonese_ProfessionalHost（M)", 96), true);
   assert.equal(validateTokenSafe("你".repeat(33), 96), false); // 99 UTF-8 bytes > 96
   assert.equal(MINIMAX_MODELS.length, 4);
   assert.equal(MINIMAX_VOICES.length, 6);
@@ -686,7 +686,11 @@ test("parseCommandReply matches firmware secret and non-secret reply formats", (
 test("VoiceConfigSession reads status, applies form with masked logs, tests voice, and closes cleanly", async () => {
   const logs = [];
   const port = new FakeVoicePort();
-  const session = new VoiceConfigSession(port, { timeout: 200, onLog: (line) => logs.push(line) });
+  const session = new VoiceConfigSession(port, {
+    timeout: 200,
+    onLog: (line) => logs.push(line),
+    testObserveMs: 15,
+  });
   await session.connect();
   assert.deepEqual(port.options, { baudRate: 115200 });
   assert.deepEqual(port.signals, { dataTerminalReady: false, requestToSend: false });
@@ -768,6 +772,7 @@ test("VoiceConfigSession.testVoice() waits for muse: ready: after rst:0x15 boot 
     bootSettleMs: 100,
     bootReadyTimeoutMs: 500,
     testRetryDelayMs: 10,
+    testObserveMs: 15,
   });
   await session.connect();
   // Simulate USB-UART reset banner arriving just after open, then muse: ready: later.
@@ -808,6 +813,7 @@ test("VoiceConfigSession.testVoice() retries once on busy or not ready and succe
     bootSettleMs: 0,
     bootReadyTimeoutMs: 500,
     testRetryDelayMs: 500,
+    testObserveMs: 15,
   });
   await session.connect();
   const started = Date.now();
@@ -818,6 +824,56 @@ test("VoiceConfigSession.testVoice() retries once on busy or not ready and succe
   assert.ok(logs.some((l) => l.includes("retrying >voice.test")));
   await session.close();
   assert.equal(port.closed, true);
+});
+
+test("VoiceConfigSession.testVoice() observes async hk_tts error and completion lines", async () => {
+  const errPort = new FakeVoicePort({
+    onCommand: (line, p) => {
+      if (line === ">voice.test") {
+        p.emit("I (310) muse_ble: cmd voice.test= -> ok\r\n");
+        setTimeout(() => {
+          p.emit("W (1200) hk_tts: TTS MiniMax API error: status_code=2013 status_msg=invalid voice_id (model=speech-2.8-turbo voice=bad)\r\n");
+        }, 15);
+        return true;
+      }
+      return false;
+    },
+  });
+  const sErr = new VoiceConfigSession(errPort, {
+    timeout: 200,
+    bootSettleMs: 0,
+    testObserveMs: 500,
+  });
+  await sErr.connect();
+  const resErr = await sErr.testVoice();
+  assert.equal(resErr.ok, false);
+  assert.match(resErr.detail, /status_code=2013/);
+  await sErr.close();
+
+  const okPort = new FakeVoicePort({
+    onCommand: (line, p) => {
+      if (line === ">voice.test") {
+        p.emit("I (310) muse_ble: cmd voice.test= -> ok\r\n");
+        setTimeout(() => {
+          p.emit("I (900) hk_tts: minimax chunk 0 done: 18432 bytes\r\n");
+        }, 15);
+        return true;
+      }
+      return false;
+    },
+  });
+  const sOk = new VoiceConfigSession(okPort, {
+    timeout: 200,
+    bootSettleMs: 0,
+    testObserveMs: 500,
+  });
+  await sOk.connect();
+  const started = Date.now();
+  const resOk = await sOk.testVoice();
+  assert.equal(resOk.ok, true);
+  assert.match(resOk.detail, /chunk 0 done/);
+  assert.ok(Date.now() - started < 300);
+  await sOk.close();
 });
 
 test("VoiceConfigSession.close() does not close an unopened or already-rolled-back port", async () => {

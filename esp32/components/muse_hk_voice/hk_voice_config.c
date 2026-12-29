@@ -410,12 +410,12 @@ static const char *normalize_voice_id(const char *voice)
         return NULL;
     }
     if (strcmp(voice, "Cantonese_ProfessionalHost（F）") == 0 ||
-        strcmp(voice, "Cantonese_ProfessionalHost（F)") == 0 ||
+        strcmp(voice, "Cantonese_ProfessionalHost (F)") == 0 ||
         strcmp(voice, "Cantonese_ProfessionalHost(F)") == 0) {
         return HK_MINIMAX_VOICE_HOST_F;
     }
     if (strcmp(voice, "Cantonese_ProfessionalHost（M）") == 0 ||
-        strcmp(voice, "Cantonese_ProfessionalHost（M)") == 0 ||
+        strcmp(voice, "Cantonese_ProfessionalHost (M)") == 0 ||
         strcmp(voice, "Cantonese_ProfessionalHost(M)") == 0) {
         return HK_MINIMAX_VOICE_HOST_M;
     }

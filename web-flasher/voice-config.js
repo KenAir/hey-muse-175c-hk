@@ -49,8 +49,8 @@ export const MINIMAX_VOICES = Object.freeze([
   "Cantonese_GentleLady",
   "Cantonese_KindWoman",
   "Cantonese_PlayfulMan",
-  "Cantonese_ProfessionalHost (F)",
-  "Cantonese_ProfessionalHost (M)",
+  "Cantonese_ProfessionalHost（F)",
+  "Cantonese_ProfessionalHost（M)",
 ]);
 export const EDGE_VOICES = Object.freeze([
   "zh-HK-HiuGaaiNeural",
@@ -103,6 +103,10 @@ const BOOT_BANNER = /rst:0x|ESP-ROM:/;
 const isBootLine = (line) => BOOT_BANNER.test(line);
 const isReadyLine = (line) => line.includes("muse: ready:");
 const isDeviceReplyLine = (line) => line.includes("@voice ") || line.includes("cmd ");
+const isTtsChunkDoneLine = (line) => /\bhk_tts:\s+\S+\s+chunk\s+\d+\s+done:/.test(line);
+const isTtsFailureLine = (line) =>
+  /\bhk_tts:\s+TTS\s+(?:MiniMax API error|Gemini API returned|HTTP status|open failed|write failed|fetch_headers failed|empty response|read failed|stream ended early|body build failed|SSML build failed|invalid |unsupported )/i.test(line)
+  || /\bmuse_chat:\s+speech failed\b/i.test(line);
 // eslint-disable-next-line no-control-regex
 const ESCAPES = /\x1b\[[0-?]*[ -/]*[@-~]/g;
 const MAX_LINE = 65536;
@@ -113,7 +117,7 @@ const UTF8_ENCODER = new TextEncoder();
 
 // Mirrors hk_voice_token_safe() in hk_voice_config.c: UTF-8 byte length <= maxLen,
 // rejecting ASCII control chars (< 0x20 or 0x7F) while permitting spaces and UTF-8 voice IDs
-// such as Cantonese_ProfessionalHost (F).
+// such as Cantonese_ProfessionalHost（F).
 export function validateTokenSafe(value, maxLen) {
   if (typeof value !== "string") return false;
   const bytes = UTF8_ENCODER.encode(value);
@@ -440,6 +444,7 @@ export class VoiceConfigSession {
       bootSettleMs = 350,
       bootReadyTimeoutMs = 6500,
       testRetryDelayMs = 2000,
+      testObserveMs = 4500,
     } = {},
   ) {
     this.port = port;
@@ -448,6 +453,7 @@ export class VoiceConfigSession {
     this.bootSettleMs = bootSettleMs;
     this.bootReadyTimeoutMs = bootReadyTimeoutMs;
     this.testRetryDelayMs = testRetryDelayMs;
+    this.testObserveMs = testObserveMs;
     this.online = false;
     this.opened = false;
     this.booting = false;
@@ -602,7 +608,11 @@ export class VoiceConfigSession {
   }
 
   waitForLine(match, maxMs) {
-    if (!this.online || maxMs <= 0) return Promise.resolve(false);
+    return this.waitForMatch(match, maxMs).then((line) => line !== null);
+  }
+
+  waitForMatch(match, maxMs) {
+    if (!this.online || maxMs <= 0) return Promise.resolve(null);
     return new Promise((resolve, reject) => {
       const finish = (fn, value) => {
         clearTimeout(waiter.timer);
@@ -610,16 +620,16 @@ export class VoiceConfigSession {
         fn(value);
       };
       const waiter = {
-        match: (line) => (match(line) ? true : null),
+        match: (line) => (match(line) ? line : null),
         resolve: (v) => finish(resolve, v),
         reject: (e) => finish(reject, e),
       };
-      waiter.timer = setTimeout(() => finish(resolve, false), maxMs);
+      waiter.timer = setTimeout(() => finish(resolve, null), maxMs);
       this.waiters.add(waiter);
     });
   }
 
-  async testVoice(timeout = this.timeout) {
+  async testVoice(timeout = this.timeout, observeMs = this.testObserveMs) {
     if (!this.booting && !this.sawDeviceResponse && this.bootSettleMs > 0) {
       await this.waitForLine(
         (line) => isBootLine(line) || isReadyLine(line) || isDeviceReplyLine(line),
@@ -644,6 +654,19 @@ export class VoiceConfigSession {
       }
       await this.sendCommand(">voice.test", timeout);
     }
+    if (observeMs > 0) {
+      const outcome = await this.waitForMatch(
+        (line) => isTtsChunkDoneLine(line) || isTtsFailureLine(line),
+        observeMs,
+      );
+      if (outcome && isTtsFailureLine(outcome)) {
+        return { ok: false, detail: outcome };
+      }
+      if (outcome) {
+        return { ok: true, detail: outcome };
+      }
+    }
+    return { ok: true, detail: "" };
   }
 
   close() {

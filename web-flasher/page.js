@@ -1316,10 +1316,10 @@ const applyVoiceStatusToForm = (status) => {
   if ($("voice-tts")) $("voice-tts").value = uiMode;
   if (status.tts === "minimax") {
     ensureSelectOption($("voice-minimax-model"), status.tts_model || MINIMAX_DEFAULT_MODEL);
-    const normVoice = status.tts_voice === "Cantonese_ProfessionalHost（F）" || status.tts_voice === "Cantonese_ProfessionalHost（F)"
-      ? "Cantonese_ProfessionalHost (F)"
-      : status.tts_voice === "Cantonese_ProfessionalHost（M）" || status.tts_voice === "Cantonese_ProfessionalHost（M)"
-        ? "Cantonese_ProfessionalHost (M)"
+    const normVoice = status.tts_voice === "Cantonese_ProfessionalHost（F）" || status.tts_voice === "Cantonese_ProfessionalHost (F)"
+      ? "Cantonese_ProfessionalHost（F)"
+      : status.tts_voice === "Cantonese_ProfessionalHost（M）" || status.tts_voice === "Cantonese_ProfessionalHost (M)"
+        ? "Cantonese_ProfessionalHost（M)"
         : status.tts_voice;
     setPresetOrCustom($("voice-minimax-voice"), $("voice-minimax-voice-custom"), normVoice, MINIMAX_VOICES, MINIMAX_VOICES[0]);
   } else if (uiMode === "edge_cf") {
@@ -1511,8 +1511,12 @@ $("voice-form")?.addEventListener("submit", async (e) => {
 });
 $("voice-test")?.addEventListener("click", () =>
   runVoiceTask(async (session, statusEl) => {
-    await session.testVoice();
-    showStatus(statusEl, message("voice.testOk"), "ok");
+    const result = await session.testVoice();
+    if (result && result.ok === false) {
+      showStatus(statusEl, message("voice.testFail", { detail: result.detail }), "error");
+    } else {
+      showStatus(statusEl, message("voice.testOk"), "ok");
+    }
   }, "voice.testing"),
 );
 $("clear-all-keys")?.addEventListener("click", () => {

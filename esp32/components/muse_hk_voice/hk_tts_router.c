@@ -419,7 +419,20 @@ static bool perform_tts_http(uint32_t my_gen, const hk_voice_cfg_t *cfg,
 
     int status = esp_http_client_get_status_code(client);
     if (status != 200) {
-        ESP_LOGW(TAG, "TTS HTTP status %d (mode=%d)", status, (int)cfg->tts_mode);
+        char err_snip[129];
+        int er = esp_http_client_read(client, err_snip, sizeof(err_snip) - 1);
+        if (er > 0) {
+            for (int i = 0; i < er; i++) {
+                unsigned char ch = (unsigned char)err_snip[i];
+                if (ch < 0x20U || ch == 0x7FU) {
+                    err_snip[i] = ' ';
+                }
+            }
+            err_snip[er] = '\0';
+            ESP_LOGW(TAG, "TTS HTTP status %d (%s): %s", status, provider_name, err_snip);
+        } else {
+            ESP_LOGW(TAG, "TTS HTTP status %d (%s)", status, provider_name);
+        }
         goto cleanup;
     }
 

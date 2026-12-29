@@ -1035,14 +1035,15 @@ static const char *minimax_normalize_voice(const char *voice_id)
     if (!voice_id || voice_id[0] == '\0') {
         return HK_MINIMAX_VOICE_CUTE;
     }
-    /* Migrate legacy full-width/mixed parenthesis host IDs stored in older NVS. */
+    /* Migrate full-width / half-width host IDs to MiniMax's actual backend enum
+     * ("Cantonese_ProfessionalHost（F)" / "(M)", U+FF08 + U+0029). */
     if (strcmp(voice_id, "Cantonese_ProfessionalHost（F）") == 0 ||
-        strcmp(voice_id, "Cantonese_ProfessionalHost（F)") == 0 ||
+        strcmp(voice_id, "Cantonese_ProfessionalHost (F)") == 0 ||
         strcmp(voice_id, "Cantonese_ProfessionalHost(F)") == 0) {
         return HK_MINIMAX_VOICE_HOST_F;
     }
     if (strcmp(voice_id, "Cantonese_ProfessionalHost（M）") == 0 ||
-        strcmp(voice_id, "Cantonese_ProfessionalHost（M)") == 0 ||
+        strcmp(voice_id, "Cantonese_ProfessionalHost (M)") == 0 ||
         strcmp(voice_id, "Cantonese_ProfessionalHost(M)") == 0) {
         return HK_MINIMAX_VOICE_HOST_M;
     }
@@ -1114,9 +1115,9 @@ const char *hk_tts_resolve_voice(hk_tts_mode_t mode, const char *voice)
 }
 
 static const char *const MINIMAX_HK_PRON_RULES[] = {
-    "Muse/(mjuːz)",
-    "muse/(mjuːz)",
-    "MUSE/(mjuːz)",
+    "Muse/(ˈmjuːs)",
+    "muse/(ˈmjuːs)",
+    "MUSE/(ˈmjuːs)",
     "hea/(hɛː)",
     "Hea/(hɛː)",
     "HEA/(hɛː)",

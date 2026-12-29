@@ -282,7 +282,7 @@ static void test_builders(void)
     bool has_hea_rule = false;
     for (int i = 0; i < cJSON_GetArraySize(mpt); i++) {
         const cJSON *item = cJSON_GetArrayItem(mpt, i);
-        if (cJSON_IsString(item) && strcmp(item->valuestring, "Muse/(mjuːz)") == 0) {
+        if (cJSON_IsString(item) && strcmp(item->valuestring, "Muse/(ˈmjuːs)") == 0) {
             has_muse_rule = true;
         }
         if (cJSON_IsString(item) && strcmp(item->valuestring, "hea/(hɛː)") == 0) {
@@ -338,14 +338,20 @@ static void test_builders(void)
     cJSON_Delete(m5);
     cJSON_free(mm_whisper);
 
-    /* Legacy full-width ProfessionalHost IDs normalize to official half-width format. */
+    /* Legacy full-width and doc half-width ProfessionalHost IDs normalize to backend enum. */
     char *mm_host_f = hk_tts_build_minimax_body_ex("新聞", NULL, "Cantonese_ProfessionalHost（F）", 100, 0, "neutral");
     cJSON *m6 = parse_json(mm_host_f);
     assert_json_str(cJSON_GetObjectItem(m6, "voice_setting"), "voice_id", HK_MINIMAX_VOICE_HOST_F);
     cJSON_Delete(m6);
     cJSON_free(mm_host_f);
 
-    char *mm_host_m = hk_tts_build_minimax_body_ex("新聞", NULL, "Cantonese_ProfessionalHost（M）", 100, 0, "neutral");
+    char *mm_host_f_hw = hk_tts_build_minimax_body_ex("新聞", NULL, "Cantonese_ProfessionalHost (F)", 100, 0, "neutral");
+    cJSON *m6b = parse_json(mm_host_f_hw);
+    assert_json_str(cJSON_GetObjectItem(m6b, "voice_setting"), "voice_id", HK_MINIMAX_VOICE_HOST_F);
+    cJSON_Delete(m6b);
+    cJSON_free(mm_host_f_hw);
+
+    char *mm_host_m = hk_tts_build_minimax_body_ex("新聞", NULL, "Cantonese_ProfessionalHost (M)", 100, 0, "neutral");
     cJSON *m7 = parse_json(mm_host_m);
     assert_json_str(cJSON_GetObjectItem(m7, "voice_setting"), "voice_id", HK_MINIMAX_VOICE_HOST_M);
     cJSON_Delete(m7);
